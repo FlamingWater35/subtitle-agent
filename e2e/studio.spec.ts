@@ -69,6 +69,27 @@ test.describe('launcher and demo workspace', () => {
     await page.keyboard.press('Escape');
   });
 
+  test('drags a positioned sign on the libass stage', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    await page.locator('.grid__row', { hasText: 'PLATFORM 3' }).click();
+    const handle = page.locator('.pos-editor__handle');
+    await expect(handle).toBeVisible();
+    const editor = page.getByRole('textbox', { name: /Text \/ override tags/ });
+    const before = await editor.inputValue();
+    const box = await handle.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 70, box.y + 35, { steps: 6 });
+    await page.mouse.up();
+    await expect(editor).not.toHaveValue(before);
+    await expect(editor).toHaveValue(/\\pos\(/);
+  });
+
   test('imports a dropped ASS file through the launcher', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('.dropzone')).toBeVisible();

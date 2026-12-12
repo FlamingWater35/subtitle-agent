@@ -13,6 +13,8 @@ import { useProjectStore } from '../../stores/projectStore.js';
 import { usePlaybackStore, type PlaybackRate } from '../../stores/playbackStore.js';
 import { formatDuration, formatDurationLong } from '../../lib/format.js';
 import { SubtitleOverlay } from './SubtitleOverlay.js';
+import { PositionEditor } from './PositionEditor.js';
+import { DrawingOverlay } from './DrawingOverlay.js';
 import { JassubPreview, type JassubStatus } from './JassubPreview.js';
 import { Timeline } from './Timeline.js';
 
@@ -55,7 +57,7 @@ export function PlayerStage() {
 
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [stageHeight, setStageHeight] = useState(380);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
   const [dragging, setDragging] = useState(false);
   const [jassubStatus, setJassubStatus] = useState<JassubStatus>('loading');
   const [videoReady, setVideoReady] = useState(false);
@@ -66,10 +68,18 @@ export function PlayerStage() {
     if (!element) return;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) setStageHeight(Math.max(120, entry.contentRect.height));
+      if (entry) {
+        setStageSize({
+          width: Math.max(0, entry.contentRect.width),
+          height: Math.max(120, entry.contentRect.height),
+        });
+      }
     });
     observer.observe(element);
-    setStageHeight(Math.max(120, element.clientHeight));
+    setStageSize({
+      width: Math.max(0, element.clientWidth),
+      height: Math.max(120, element.clientHeight),
+    });
     return () => observer.disconnect();
   }, []);
 
@@ -187,7 +197,9 @@ export function PlayerStage() {
           videoReady={videoReady}
           onStatus={setJassubStatus}
         />
-        {jassubStatus !== 'ready' ? <SubtitleOverlay stageHeight={stageHeight} /> : null}
+        {jassubStatus !== 'ready' ? <SubtitleOverlay stageHeight={stageSize.height} /> : null}
+        <DrawingOverlay />
+        <PositionEditor stageWidth={stageSize.width} stageHeight={stageSize.height} />
 
         {synthetic ? <div className="stage__demo-note">Demo stage · synthetic playback · no media upload</div> : null}
 

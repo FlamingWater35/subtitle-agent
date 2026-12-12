@@ -20,6 +20,7 @@ import { useProjectStore } from '../../stores/projectStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
 import { formatDuration } from '../../lib/format.js';
 import { stripPreviewText } from '../../lib/preview.js';
+import { AssTools } from './AssTools.js';
 
 function TimeField({
   label,
@@ -150,6 +151,7 @@ function LineInspector({ event }: { event: SubtitleEvent }) {
             spellCheck={false}
           />
         </div>
+        <AssTools event={event} format={document.format} />
         <div className="line-form__row" style={{ color: 'var(--faint)', fontSize: 9.5 }}>
           <span>{stripPreviewText(event.rawText).length} visible chars</span>
           <span>·</span>
