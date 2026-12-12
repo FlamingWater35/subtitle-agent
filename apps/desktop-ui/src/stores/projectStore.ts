@@ -351,6 +351,9 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       set({ busy: true, busyLabel: 'Preparing playback…' });
       try {
         const metadata = await platform.media.probe(file);
+        if (metadata.needsProxyRemux) {
+          set({ busyLabel: 'Building a seekable playback proxy…' });
+        }
         const source = await platform.media.createPlaybackSource(file);
         await releasePlayback?.().catch(() => undefined);
         releasePlayback = source.release;

@@ -54,7 +54,9 @@ subtitle canvas, timeline, diff review, glossary, export, and shortcuts all work
 | `npm run check` | Typecheck + tests + production UI build |
 | `npm run e2e` | Playwright flows against the Vite app |
 | `npm run build:ui` | Production UI bundle |
-| `npm run tauri:build` | MSI/NSIS or AppImage/deb, platform dependent |
+| `npm run ffmpeg:ensure` | Fetch FFmpeg/FFprobe sidecars for this target |
+| `npm run ffmpeg:manifest -- --version=… --base-url=…` | Hash sidecars into an update manifest |
+| `npm run tauri:build` | MSI/NSIS, AppImage/deb, or macOS bundle |
 | `cargo check --manifest-path src-tauri/Cargo.toml` | Rust host compile check |
 
 ## Using the agent
@@ -106,9 +108,14 @@ The React tree never imports `@tauri-apps/api`, calls FFmpeg, or touches a provi
 - FFprobe supplies resolution, FPS, codecs, duration, and embedded font names. FFmpeg
   extracts frames, composes contact sheets, detects scenes/silence, samples colors, and
   burns in the current ASS for closed-loop verification.
-- If a container/codec is not WebView-native, `needsProxyRemux` is reported in metadata.
-  Automatic remux/transcode is the next desktop hardening step; the current build serves
-  the source file and labels the condition in the UI.
+- FFmpeg and FFprobe are bundled sidecars, resolved from a managed update copy first.
+  See [docs/MEDIA_ENGINE.md](docs/MEDIA_ENGINE.md).
+- MKV/HEVC/AC3 sources are remuxed into a seekable H.264/AAC MP4 in the app cache, or
+  transcoded when the video codec itself is not WebView-safe. The UI shows a
+  “Building a seekable playback proxy…” state; repeated opens reuse the cache and the
+  cache is pruned to 1.5 GB.
+- Settings → Media engine shows the active binary, source, and version, checks a signed
+  manifest, and installs a managed update atomically with SHA-256 verification.
 
 ### Agent token funnel
 
@@ -133,8 +140,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
   and context compaction.
 - Browser adapter tests run in jsdom with fake-indexeddb.
 - Playwright covers launcher → demo → libass canvas → line edit/undo/redo → export →
-  settings → transport and keyboard focus.
-- Rust unit tests cover HTTP Range parsing. `cargo check` verifies every command.
+  settings → transport/keyboard focus → dragged `\pos` handle → dropped ASS import.
+- Rust tests cover HTTP Range parsing, playback codec policy, FFmpeg manifest
+  checksums/versions, and SQLite FTS search. `cargo check` verifies every command.
 - `tests/architecture.test.ts` fails if core/agent code imports DOM, Node, or Tauri, or if
   React reaches around the ports.
 
@@ -160,9 +168,16 @@ This is the initial vertical slice, and it is deliberately honest about its edge
   desktop keyring/media/font/RAG commands, Playwright coverage.
 - Requires local FFmpeg: probing media, frame extraction, contact sheets, waveform,
   scene analysis, and burn-in verification.
-- Next: automatic remux/proxy for non-WebView containers, full ASS vector drawing (`\p`)
-  editing, karaoke timing UI, interactive `\pos` drag handles, installer signing, and the
-  `adapter-web` ffmpeg.wasm pipeline.
+- Added after the first cut: bundled FFmpeg sidecars for Windows/Linux/macOS, managed
+  media-engine updates with hash pinning, automatic remux/proxy playback, draggable
+  `\pos` handles, structured karaoke timing, vector drawing inspection/scaling with
+  draggable path points, and a deterministic desktop startup path with a writable
+  WebView2 data directory.
+- Still open: automatic silencedetect-based
+  timing suggestions, signed installers (a certificate is required), and a full
+  ffmpeg.wasm fallback for browsers that cannot decode a source container. The browser
+  adapter already extracts frames, contact sheets, waveforms, and scene cuts with
+  `<video>` + Canvas; it does not need ffmpeg.wasm for those paths.
 
 See [DESIGN.md](DESIGN.md) for the deeper decisions and [AGENTS.md](AGENTS.md) for the
 repository's change rules. Licensed under MIT.

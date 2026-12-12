@@ -289,7 +289,8 @@ announces the active line's timecodes.
 
 ## 8. Status and roadmap
 
-The current implementation is the **initial vertical slice**:
+The current implementation is the **initial vertical slice plus the desktop hardening
+pass**:
 
 - Complete domain core, 3 provider adapters, tool loop, browser adapter, Tauri host,
   web UI, docs, unit tests, and Playwright demo flows.
@@ -298,12 +299,18 @@ The current implementation is the **initial vertical slice**:
   overlay is the fallback when WebGL/workers/WASM are unavailable.
 - The Rust host implements tokenized range streaming, system/embedded font resolution,
   FFprobe metadata, frame/contact-sheet/waveform extraction, burn-in verification,
-  OS keyring secrets, and SQLite FTS5 source search. Automatic remux/proxy is reported
-  via `needsProxyRemux` but is still the next hardening step.
+  OS keyring secrets, and SQLite FTS5 source search.
+- Playback hardening: MKV/HEVC/AC3 sources are remuxed (or transcoded) into a cached,
+  seekable MP4. The cache is pruned to 1.5 GB. FFmpeg/FFprobe are bundled sidecars and
+  a managed copy can be updated from a SHA-256-pinned manifest in Settings.
+- ASS editing: `\pos`/`\move` handles are draggable over the video, karaoke syllables
+  have a structured duration editor, and vector drawings get a PlayRes preview,
+  validation, scaling, and draggable path points.
+- The desktop window is created in Rust setup with an explicit WebView2 data directory;
+  this fixes silent `Access is denied` startup exits on locked-down profiles.
 - Web RAG uses IndexedDB + BM25-style scoring. Vector embeddings are optional; the
   desktop host stores vectors and fuses with RRF when provided.
-- Not yet: full ASS vector drawing (`\p`) editing, karaoke timing UI, collaborative
-  editing, in-app installer signing, and a production CORS relay for web.
-
-Next phases follow the product plan: real-media validation on Windows/Linux, closed-loop
-typesetting, glossary autopilot, then the web adapter's ffmpeg.wasm pipeline.
+- Not yet: collaborative editing, signed installers,
+  a production CORS relay for web, and a browser `ffmpeg.wasm` fallback. The browser
+  adapter already covers frames, contact sheets, waveforms, and scene cuts via
+  `<video>` + Canvas.

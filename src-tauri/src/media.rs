@@ -7,6 +7,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{ImageBuffer, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::State;
 
 use crate::state::AppState;
@@ -105,15 +106,24 @@ pub struct SceneAnalysis {
     pub speech_segments: Vec<SpeechSegment>,
 }
 
-fn ffmpeg() -> String {
-    std::env::var("FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_string())
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackAsset {
+    pub url: String,
+    pub mime_type: String,
+    pub remuxed: bool,
+    pub cached: bool,
 }
 
-fn ffprobe() -> String {
-    std::env::var("FFPROBE_PATH").unwrap_or_else(|_| "ffprobe".to_string())
+fn ffmpeg() -> PathBuf {
+    crate::toolchain::ffmpeg()
 }
 
-fn command(program: &str) -> Command {
+fn ffprobe() -> PathBuf {
+    crate::toolchain::ffprobe()
+}
+
+pub(crate) fn command_for(program: &Path) -> Command {
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
@@ -124,7 +134,7 @@ fn command(program: &str) -> Command {
 }
 
 fn probe_json(path: &Path) -> anyhow::Result<serde_json::Value> {
-    let output = command(&ffprobe())
+    let output = command_for(&ffprobe())
         .args([
             "-v",
             "error",
@@ -152,8 +162,7 @@ fn probe_json(path: &Path) -> anyhow::Result<serde_json::Value> {
 fn number(value: &serde_json::Value, key: &str) -> f64 {
     value
         .get(key)
-        .and_then(|item| item.as_str())
-        .and_then(|item| item.parse::<f64>().ok())
+        .and_then(|item| item.as_f64().or_else(|| item.as_str()?.parse::<f64>().ok()))
         .filter(|item| item.is_finite())
         .unwrap_or_default()
 }
@@ -164,6 +173,193 @@ fn string(value: &serde_json::Value, key: &str) -> String {
         .and_then(|item| item.as_str())
         .unwrap_or_default()
         .to_string()
+}
+
+fn codec_of(probe: &serde_json::Value, kind: &str) -> String {
+    probe
+        .get("streams")
+        .and_then(|value| value.as_array())
+        .and_then(|streams| {
+            streams.iter().find(|stream| {
+                stream.get("codec_type").and_then(|value| value.as_str()) == Some(kind)
+            })
+        })
+        .map(|stream| string(stream, "codec_name"))
+        .unwrap_or_default()
+}
+
+fn webview_playable(extension: &str, video: &str, audio: &str, pixel_format: &str) -> bool {
+    match extension {
+        "mp4" | "m4v" | "mov" => {
+            video == "h264"
+                && matches!(pixel_format, "" | "yuv420p" | "yuvj420p")
+                && matches!(audio, "" | "aac" | "mp3" | "opus")
+        }
+        "webm" => video == "vp8" || video == "vp9" || video == "av1",
+        _ => false,
+    }
+}
+
+fn media_mime(extension: &str) -> &'static str {
+    match extension {
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        _ => "video/mp4",
+    }
+}
+
+/// Playback proxies are disposable. Keep the cache below the cap by removing the
+/// least recently used files, never the file we are about to open.
+fn prune_proxy_cache(directory: &Path, max_bytes: u64) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("mp4") {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            Some((metadata.modified().ok()?, metadata.len(), path))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, size, _)| *size).sum();
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+fn register_media(state: &AppState, path: &Path, mime: &str) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    state
+        .registry
+        .insert_media(id.clone(), path.to_path_buf(), mime.to_string());
+    format!(
+        "{}/stream/{}/{}",
+        state.server.base_url, state.server.token, id
+    )
+}
+
+#[tauri::command]
+pub async fn media_prepare_playback(
+    state: State<'_, AppState>,
+    r#ref: String,
+) -> Result<PlaybackAsset, String> {
+    let path = state.path_of(&r#ref).map_err(|error| error.to_string())?;
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let cache_dir = state.cache_dir.clone();
+    let probe_path = path.clone();
+    let probe = tauri::async_runtime::spawn_blocking(move || probe_json(&probe_path))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let video = codec_of(&probe, "video");
+    let audio = codec_of(&probe, "audio");
+    let pixel_format = probe
+        .get("streams")
+        .and_then(|value| value.as_array())
+        .and_then(|streams| {
+            streams.iter().find(|stream| {
+                stream.get("codec_type").and_then(|value| value.as_str()) == Some("video")
+            })
+        })
+        .map(|stream| string(stream, "pix_fmt"))
+        .unwrap_or_default();
+    if webview_playable(&extension, &video, &audio, &pixel_format) {
+        return Ok(PlaybackAsset {
+            url: register_media(&state, &path, media_mime(&extension)),
+            mime_type: media_mime(&extension).to_string(),
+            remuxed: false,
+            cached: false,
+        });
+    }
+
+    let metadata = std::fs::metadata(&path).map_err(|error| error.to_string())?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|value| value.as_millis())
+        .unwrap_or_default();
+    let digest = Sha256::digest(
+        format!("{}:{}:{modified}", path.display(), metadata.len()).as_bytes(),
+    );
+    let key = format!("{:x}", digest);
+    let proxy_dir = cache_dir.join("proxy");
+    std::fs::create_dir_all(&proxy_dir).map_err(|error| error.to_string())?;
+    prune_proxy_cache(&proxy_dir, 1_500_000_000);
+    let output = proxy_dir.join(format!("{}.mp4", &key[..24]));
+    let cached = output.is_file();
+    if !cached {
+        let source = path.clone();
+        let target = output.clone();
+        let video_copy = video == "h264" && matches!(pixel_format.as_str(), "yuv420p" | "yuvj420p");
+        let audio_copy = matches!(audio.as_str(), "aac" | "mp3");
+        tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
+            let mut command = command_for(&ffmpeg());
+            command
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(&source)
+                .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
+            if video_copy {
+                command.args(["-c:v", "copy"]);
+            } else {
+                command.args([
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "20",
+                    "-pix_fmt",
+                    "yuv420p",
+                ]);
+            }
+            if audio_copy {
+                command.args(["-c:a", "copy"]);
+            } else {
+                command.args(["-c:a", "aac", "-b:a", "192k"]);
+            }
+            let output = command
+                .args(["-movflags", "+faststart"])
+                .arg(&target)
+                .output()
+                .map_err(|error| anyhow::anyhow!("FFmpeg is not available: {error}"))?;
+            if !output.status.success() {
+                let _ = std::fs::remove_file(&target);
+                let detail = String::from_utf8_lossy(&output.stderr);
+                let tail: String = detail.chars().rev().take(600).collect::<String>().chars().rev().collect();
+                anyhow::bail!("FFmpeg could not prepare this file for playback: {}", tail.trim());
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(PlaybackAsset {
+        url: register_media(&state, &output, "video/mp4"),
+        mime_type: "video/mp4".to_string(),
+        remuxed: true,
+        cached,
+    })
 }
 
 #[tauri::command]
@@ -226,23 +422,12 @@ pub fn media_probe(state: State<'_, AppState>, r#ref: String) -> Result<MediaMet
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let mime = match extension.as_str() {
-        "mkv" => "video/x-matroska",
-        "webm" => "video/webm",
-        "mov" => "video/quicktime",
-        "avi" => "video/x-msvideo",
-        _ => "video/mp4",
-    };
-    let id = uuid::Uuid::new_v4().to_string();
-    state
-        .registry
-        .insert_media(id.clone(), path.clone(), mime.to_string());
-    let playback_url = format!(
-        "{}/stream/{}/{}",
-        state.server.base_url, state.server.token, id
-    );
-    let needs_proxy_remux = !matches!(extension.as_str(), "mp4" | "m4v" | "webm" | "mov")
-        || !matches!(video_codec.as_str(), "h264" | "vp8" | "vp9" | "av1");
+    let mime = media_mime(&extension);
+    let playback_url = register_media(&state, &path, mime);
+    let pixel_format = video
+        .map(|value| string(value, "pix_fmt"))
+        .unwrap_or_default();
+    let needs_proxy_remux = !webview_playable(&extension, &video_codec, &audio_codec, &pixel_format);
 
     Ok(MediaMetadata {
         source_uri: path.to_string_lossy().to_string(),
@@ -337,7 +522,7 @@ fn extract_single(
     }
     args.push("-y".into());
     args.push(output_path.to_string_lossy().to_string());
-    let output = command(&ffmpeg())
+    let output = command_for(&ffmpeg())
         .args(&args)
         .output()
         .map_err(|error| anyhow::anyhow!("FFmpeg is not available ({error})."))?;
@@ -507,7 +692,7 @@ fn choose_timestamps(request: &ContactSheetRequest, count: usize) -> Vec<f64> {
 #[tauri::command]
 pub fn analyze_scenes(state: State<'_, AppState>, r#ref: String) -> Result<SceneAnalysis, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    let output = command(&ffmpeg())
+    let output = command_for(&ffmpeg())
         .args([
             "-hide_banner",
             "-nostats",
@@ -534,7 +719,7 @@ pub fn analyze_scenes(state: State<'_, AppState>, r#ref: String) -> Result<Scene
     scenes.sort_by(|a, b| a.total_cmp(b));
     scenes.dedup_by(|a, b| (*a - *b).abs() < 1.0);
 
-    let silence = command(&ffmpeg())
+    let silence = command_for(&ffmpeg())
         .args([
             "-hide_banner",
             "-nostats",
@@ -586,7 +771,7 @@ pub fn extract_waveform(
 ) -> Result<Vec<f64>, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
     let rate = samples_per_second.unwrap_or(12).clamp(2, 120) as usize;
-    let output = command(&ffmpeg())
+    let output = command_for(&ffmpeg())
         .args([
             "-hide_banner",
             "-loglevel",
@@ -688,4 +873,26 @@ fn write_temp(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::webview_playable;
+
+    #[test]
+    fn webview_accepts_only_web_safe_codecs() {
+        assert!(webview_playable("mp4", "h264", "aac", "yuv420p"));
+        assert!(webview_playable("mov", "h264", "mp3", "yuvj420p"));
+        assert!(webview_playable("webm", "vp9", "opus", "yuv420p10le"));
+        assert!(webview_playable("webm", "av1", "", "yuv420p10le"));
+    }
+
+    #[test]
+    fn webview_rejects_matroska_and_hevc() {
+        assert!(!webview_playable("mkv", "h264", "aac", "yuv420p"));
+        assert!(!webview_playable("mp4", "hevc", "aac", "yuv420p"));
+        assert!(!webview_playable("mp4", "h264", "ac3", "yuv420p"));
+        assert!(!webview_playable("mp4", "h264", "aac", "yuv420p10le"));
+        assert!(!webview_playable("avi", "mpeg4", "mp3", "yuv420p"));
+    }
 }

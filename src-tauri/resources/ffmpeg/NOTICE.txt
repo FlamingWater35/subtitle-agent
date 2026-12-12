@@ -1,0 +1,15 @@
+Subtitle Agent bundles FFmpeg and FFprobe as separate executables.
+
+The binaries are unmodified builds downloaded by scripts/fetch-ffmpeg.mjs:
+- Windows: https://www.gyan.dev/ffmpeg/builds/ (GPL build; FFmpeg 9.1 era)
+- Linux: https://johnvansickle.com/ffmpeg/ (static GPL build)
+- macOS: @ffmpeg-installer and @ffprobe-installer npm packages (GPL builds)
+
+FFmpeg is licensed under the GNU General Public License. The exact license
+text is in LICENSE.txt. Source code and build information are available at
+https://ffmpeg.org/ and the distribution pages above. Subtitle Agent invokes
+the executables as separate processes over files the user selects; no FFmpeg
+code is linked into the app.
+
+The in-app updater may replace these binaries with another GPL build. The
+manifest pins SHA-256 hashes and the application verifies them before install.

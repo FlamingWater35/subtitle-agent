@@ -47,7 +47,9 @@ npm run typecheck        # strict TypeScript, no emit
 npm run check            # typecheck + tests + production UI build
 npm run e2e              # Playwright (install browsers first if needed)
 npm run tauri:dev        # desktop app (requires Rust + Tauri prerequisites)
-npm run tauri:build      # MSI/NSIS or AppImage/deb, platform dependent
+npm run tauri:build      # MSI/NSIS, AppImage/deb, or macOS bundle
+npm run ffmpeg:ensure    # fetch gitignored FFmpeg/FFprobe sidecars for this target
+npm run ffmpeg:manifest -- --version=9.1 --base-url=…  # release manifest
 ```
 
 A change is done only when `npm run check` passes and any new user-visible path has
@@ -89,6 +91,14 @@ either a component test or an e2e assertion. Rust changes additionally require
   sanitizer before commit, and cap destructive batches.
 - Media is served from a loopback-only server with a per-session token, strict
   Range handling, and no directory traversal. Never bind to `0.0.0.0`.
+- FFmpeg/FFprobe binaries are build inputs and are gitignored. The app may only execute
+  them from the managed app-data copy, an explicit env path, the bundled sidecar, or PATH.
+  Never download an update without a full SHA-256 and size check.
+- Playback proxies live under the app cache and are disposable. Never write a proxy next
+  to the source media or into the bundle.
+- The desktop window is created in Rust setup with an explicit WebView2 data directory.
+  Do not set `create: true` in `tauri.conf.json`; it reintroduces the silent startup
+  failure documented in `docs/DESKTOP_DEBUGGING.md`.
 
 ## Git and commits
 

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "studio.subtitleagent.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run ffmpeg:ensure && npm run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build:ui",
+    "beforeBuildCommand": "npm run ffmpeg:ensure && npm run build:ui",
     "frontendDist": "../apps/desktop-ui/dist"
   },
   "app": {
@@ -18,6 +18,7 @@
         "minWidth": 1100,
         "minHeight": 700,
         "center": true,
+        "create": false,
         "theme": "Dark",
         "backgroundColor": "#0B0D10"
       }
@@ -29,6 +30,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "externalBin": [
+      "binaries/ffmpeg",
+      "binaries/ffprobe"
+    ],
+    "resources": [
+      "resources/ffmpeg/*"
+    ],
     "category": "Video",
     "shortDescription": "Local-first SRT and ASS subtitle studio",
     "longDescription": "Edit SRT and ASS subtitles with exact libass preview and a vision-capable agent that inspects frames, edits lines, and typesets signs.",

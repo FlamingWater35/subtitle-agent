@@ -12,6 +12,8 @@ Thumbs.db
 .env.*
 !.env.example
 src-tauri/target/
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
 src-tauri/gen/
 playwright-report/
 test-results/

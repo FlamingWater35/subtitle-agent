@@ -110,6 +110,7 @@ pub struct AppState {
     pub registry: Arc<MediaRegistry>,
     pub server: ServerInfo,
     pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
     pub recent_path: PathBuf,
 }
 
@@ -123,6 +124,7 @@ impl AppState {
         std::fs::create_dir_all(data_dir.join("cache"))?;
         std::fs::create_dir_all(data_dir.join("projects"))?;
         let recent_path = data_dir.join("recent.json");
+        let cache_dir = data_dir.join("cache");
         let recent: Vec<RecentProject> = std::fs::read_to_string(&recent_path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -135,6 +137,7 @@ impl AppState {
             registry,
             server,
             data_dir,
+            cache_dir,
             recent_path,
         })
     }

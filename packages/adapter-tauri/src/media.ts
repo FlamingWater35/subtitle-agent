@@ -7,6 +7,8 @@ import type {
   FrameImage,
   FrameProbeResult,
   MediaEnginePort,
+  MediaEngineStatus,
+  MediaEngineUpdateCheck,
   PlaybackSource,
   SceneAnalysis,
 } from '@subtitle-agent/platform-ports';
@@ -18,13 +20,30 @@ export class TauriMediaEngine implements MediaEnginePort {
   }
 
   async createPlaybackSource(file: FileRef): Promise<PlaybackSource> {
-    const metadata = await this.probe(file);
+    const asset = await invoke<{
+      url: string;
+      mimeType: string;
+      remuxed: boolean;
+      cached: boolean;
+    }>('media_prepare_playback', { ref: file.ref });
     return {
-      url: metadata.playbackUrl,
+      url: asset.url,
       tokenized: true,
-      mimeType: 'video/mp4',
+      mimeType: asset.mimeType,
       release: async () => undefined,
     };
+  }
+
+  async mediaEngineStatus(): Promise<MediaEngineStatus> {
+    return invoke<MediaEngineStatus>('media_engine_status');
+  }
+
+  async checkMediaEngineUpdate(manifestSource: string): Promise<MediaEngineUpdateCheck> {
+    return invoke<MediaEngineUpdateCheck>('media_engine_check_update', { manifestSource });
+  }
+
+  async installMediaEngineUpdate(manifestSource: string): Promise<MediaEngineStatus> {
+    return invoke<MediaEngineStatus>('media_engine_install_update', { manifestSource });
   }
 
   async extractFrames(request: FrameExtractionRequest): Promise<FrameImage[]> {

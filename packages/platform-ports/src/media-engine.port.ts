@@ -62,6 +62,26 @@ export interface SceneAnalysis {
   speechSegments: Array<{ startMs: number; endMs: number }>;
 }
 
+export interface MediaEngineStatus {
+  available: boolean;
+  version: string;
+  ffmpegPath: string;
+  ffprobePath: string;
+  source: 'managed' | 'bundled' | 'env' | 'system' | string;
+  managed: boolean;
+  platform: string;
+  installedAt: string | null;
+}
+
+export interface MediaEngineUpdateCheck {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  notes: string | null;
+  platform: string;
+  downloadBytes: number;
+}
+
 /**
  * Media is intentionally coarse-grained: the UI asks for a playback URL, frames, or
  * a composite sheet, and each adapter chooses the best native implementation.
@@ -76,4 +96,8 @@ export interface MediaEnginePort {
   /** Desktop only; web returns null and the UI labels verification as approximate. */
   burnInFrame(request: FrameExtractionRequest): Promise<FrameImage | null>;
   sampleColor(file: FileRef, timestampMs: number, x: number, y: number): Promise<FrameProbeResult>;
+  /** Desktop only; lets Settings inspect and update the bundled media engine. */
+  mediaEngineStatus?(): Promise<MediaEngineStatus>;
+  checkMediaEngineUpdate?(manifestSource: string): Promise<MediaEngineUpdateCheck>;
+  installMediaEngineUpdate?(manifestSource: string): Promise<MediaEngineStatus>;
 }

@@ -3,10 +3,12 @@ import {
   AlertTriangle,
   Check,
   Eye,
+  HardDriveDownload,
   KeyRound,
   Loader2,
   LockKeyhole,
   Plug,
+  RefreshCw,
   Save,
   Server,
   ShieldCheck,
@@ -22,7 +24,11 @@ import {
   type ProviderConfig,
   type ProviderPreset,
 } from '@subtitle-agent/ai-orchestrator';
-import type { ProviderProbeResult } from '@subtitle-agent/platform-ports';
+import type {
+  MediaEngineStatus,
+  MediaEngineUpdateCheck,
+  ProviderProbeResult,
+} from '@subtitle-agent/platform-ports';
 import { usePlatform } from '../../di/PlatformContext.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
@@ -41,6 +47,14 @@ export function SettingsModal() {
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<ProviderProbeResult | null>(initial.probeResult);
   const [probeError, setProbeError] = useState<string | null>(initial.probeError);
+  const [engine, setEngine] = useState<MediaEngineStatus | null>(null);
+  const [engineCheck, setEngineCheck] = useState<MediaEngineUpdateCheck | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [engineBusy, setEngineBusy] = useState<'check' | 'install' | null>(null);
+  const [manifestSource, setManifestSource] = useState(
+    () => localStorage.getItem('subtitle-agent:media-manifest:v1') ?? '',
+  );
+  const engineSupported = Boolean(platform.media.mediaEngineStatus);
 
   const definition = getPreset(draft.preset);
 
@@ -59,6 +73,64 @@ export function SettingsModal() {
       .then((value) => setHasKey(Boolean(value)))
       .catch(() => setHasKey(false));
   }, [draft.apiKeyRef, platform]);
+
+  useEffect(() => {
+    if (!platform.media.mediaEngineStatus) return;
+    void platform.media
+      .mediaEngineStatus()
+      .then(setEngine)
+      .catch((error) =>
+        setEngineError(error instanceof Error ? error.message : String(error)),
+      );
+  }, [platform]);
+
+  const checkEngine = async () => {
+    if (!platform.media.checkMediaEngineUpdate) return;
+    if (!manifestSource.trim()) {
+      setEngineError('Set a manifest URL or a local manifest file first.');
+      return;
+    }
+    localStorage.setItem('subtitle-agent:media-manifest:v1', manifestSource.trim());
+    setEngineBusy('check');
+    setEngineError(null);
+    setEngineCheck(null);
+    try {
+      const result = await platform.media.checkMediaEngineUpdate(manifestSource.trim());
+      setEngineCheck(result);
+      pushToast({
+        title: result.available ? `Media engine ${result.latestVersion} is available` : 'Media engine is current',
+        message: result.available
+          ? 'Install it to use the managed copy on the next frame operation.'
+          : `${result.currentVersion} · ${result.platform}`,
+        tone: result.available ? 'info' : 'success',
+      });
+    } catch (error) {
+      setEngineError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setEngineBusy(null);
+    }
+  };
+
+  const installEngine = async () => {
+    if (!platform.media.installMediaEngineUpdate) return;
+    if (!manifestSource.trim()) return;
+    setEngineBusy('install');
+    setEngineError(null);
+    try {
+      const result = await platform.media.installMediaEngineUpdate(manifestSource.trim());
+      setEngine(result);
+      setEngineCheck(null);
+      pushToast({
+        title: 'Media engine updated',
+        message: `${result.version} · ${result.source}`,
+        tone: 'success',
+      });
+    } catch (error) {
+      setEngineError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setEngineBusy(null);
+    }
+  };
 
   const keyAvailable = hasKey || Boolean(apiKey.trim());
   const custom = draft.preset === 'custom';
@@ -430,6 +502,75 @@ export function SettingsModal() {
           Destructive batches always pause for approval. Undo and checkpoints remain available.
         </div>
       </section>
+
+      {engineSupported ? (
+        <section className="form-section">
+          <div className="form-section__title">
+            <HardDriveDownload /> Media engine
+            <span className="form-section__hint">FFmpeg + FFprobe · bundled</span>
+          </div>
+          <div className="form-note" style={{ marginBottom: 8 }}>
+            {engine?.available ? <Check /> : <AlertTriangle />}
+            <span>
+              {engine
+                ? `${engine.available ? engine.version : 'FFmpeg is unavailable'} · ${engine.source} · ${engine.platform}`
+                : 'Checking the media engine…'}
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="settings-manifest">Update manifest</label>
+            <input
+              id="settings-manifest"
+              className="input input--mono"
+              value={manifestSource}
+              onChange={(event) => setManifestSource(event.target.value)}
+              placeholder="https://…/ffmpeg-manifest.json or C:\path\ffmpeg-manifest.json"
+              spellCheck={false}
+            />
+          </div>
+          <div className="line-form__row" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void checkEngine()}
+              disabled={engineBusy !== null || !manifestSource.trim()}
+            >
+              {engineBusy === 'check' ? <Loader2 className="spin" /> : <RefreshCw />} Check for updates
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => void installEngine()}
+              disabled={engineBusy !== null || !engineCheck?.available}
+            >
+              {engineBusy === 'install' ? <Loader2 className="spin" /> : <HardDriveDownload />} Install
+              {engineCheck?.available ? ` ${engineCheck.latestVersion}` : ''}
+            </button>
+          </div>
+          {engineCheck?.available ? (
+            <div className="form-note" style={{ marginTop: 8 }}>
+              <ShieldCheck />
+              <span>
+                {engineCheck.currentVersion} → {engineCheck.latestVersion}
+                {engineCheck.downloadBytes > 0
+                  ? ` · ${(engineCheck.downloadBytes / 1e6).toFixed(0)} MB`
+                  : ''}
+                . Checksums are verified before the managed copy replaces the bundled fallback.
+              </span>
+            </div>
+          ) : null}
+          {engineError ? (
+            <div className="form-note form-note--warn" style={{ marginTop: 8 }}>
+              <AlertTriangle />
+              <span>{engineError}</span>
+            </div>
+          ) : null}
+          <div className="faint" style={{ fontSize: 9.5, marginTop: 4 }}>
+            The bundled FFmpeg is immutable. Updates install into the app data directory and
+            are used by probing, frames, burn-in, and remuxing immediately.
+          </div>
+        </section>
+      ) : null}
     </Modal>
   );
 }

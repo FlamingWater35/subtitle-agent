@@ -1,0 +1,67 @@
+{
+  "$comment": "Publish this beside the release assets. Every URL must be HTTPS (or a local file URL for offline testing) and every sha256 must be the full lowercase digest. The app ignores platforms it is not running on.",
+  "version": "9.1",
+  "notes": "Security and codec update for the bundled media engine.",
+  "platforms": {
+    "windows-x86_64": {
+      "ffmpeg": {
+        "url": "https://example.com/releases/ffmpeg-win64.exe",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 90000000
+      },
+      "ffprobe": {
+        "url": "https://example.com/releases/ffprobe-win64.exe",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "size": 90000000
+      }
+    },
+    "linux-x86_64": {
+      "ffmpeg": {
+        "url": "https://example.com/releases/ffmpeg-linux64",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "size": 80000000
+      },
+      "ffprobe": {
+        "url": "https://example.com/releases/ffprobe-linux64",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "size": 80000000
+      }
+    },
+    "linux-aarch64": {
+      "ffmpeg": {
+        "url": "https://example.com/releases/ffmpeg-linux-arm64",
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "size": 80000000
+      },
+      "ffprobe": {
+        "url": "https://example.com/releases/ffprobe-linux-arm64",
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "size": 80000000
+      }
+    },
+    "macos-x86_64": {
+      "ffmpeg": {
+        "url": "https://example.com/releases/ffmpeg-macos-x64",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "size": 70000000
+      },
+      "ffprobe": {
+        "url": "https://example.com/releases/ffprobe-macos-x64",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "size": 70000000
+      }
+    },
+    "macos-aarch64": {
+      "ffmpeg": {
+        "url": "https://example.com/releases/ffmpeg-macos-arm64",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "size": 70000000
+      },
+      "ffprobe": {
+        "url": "https://example.com/releases/ffprobe-macos-arm64",
+        "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "size": 70000000
+      }
+    }
+  }
+}
