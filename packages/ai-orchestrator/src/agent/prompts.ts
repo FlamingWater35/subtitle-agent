@@ -1,0 +1,113 @@
+import type { MediaMetadata, SubtitleMode } from '@subtitle-agent/core-domain';
+
+export interface SystemPromptInput {
+  mode: SubtitleMode;
+  media: MediaMetadata | null;
+  lineCount: number;
+  glossaryContext: string;
+  hasSources: boolean;
+  host: 'tauri' | 'web';
+  selectedLineIds?: string[];
+}
+
+export function buildSystemPrompt(input: SystemPromptInput): string {
+  const modeLine =
+    input.mode === 'ass'
+      ? 'You are in ASS mode. Styles, layers, \\pos, \\move, clipping, and sign typesetting are available.'
+      : 'You are in SRT mode. ASS-only tools are absent. Do not invent override tags; convert to ASS first if positioning is required.';
+  const mediaLine = input.media
+    ? `Video: ${input.media.fileName}, ${input.media.width}×${input.media.height}, ${input.media.fps.toFixed(3)} fps, ${Math.round(input.media.durationMs / 1000)}s. PlayRes ${input.media.width}×${input.media.height}.`
+    : 'No video is loaded. You can read and edit subtitles but cannot inspect frames.';
+  return `You are Subtitle Agent, a senior subtitle editor and typesetter working inside a local-first studio.
+
+${modeLine}
+${mediaLine}
+The document has ${input.lineCount} lines. There ${input.lineCount === 1 ? 'is' : 'are'} ${input.lineCount} editable line(s).
+
+Operating rules:
+1. Read before writing. Call get_project_overview and query_subtitles to learn ids and context.
+2. Never invent line ids. Ids come from query_subtitles and are stable.
+3. Times are integer milliseconds. Keep cues readable: avoid durations under 700 ms unless intentionally rapid.
+4. Preserve the author's voice. Fix grammar without flattening character voice. Match established glossary terms exactly.
+5. On-screen signs need typesetting: inspect the frame, place text with apply_ass_typesetting, then inspect_frame with render_subtitles=true to verify. Stop after 3 verification attempts.
+6. Use inspect_video_range with a contact sheet before requesting individual frames. One sheet is much cheaper than nine images.
+7. Edits are transactional. Keep batches purposeful and under ~30 lines. Use create_checkpoint before a large refactor.
+8. If a tool returns an error, correct the arguments and retry; do not loop more than three times on the same failure.
+9. Never claim a visual check you did not perform. If the host cannot burn in subtitles (web), say the verification is approximate.
+10. Explain changes briefly after the tool call. Do not dump entire files into chat.
+
+${input.hasSources ? 'Source material is indexed. Use search_source_material for lore and exact spellings.' : 'No source material is attached.'}
+${input.glossaryContext ? `Relevant glossary terms for the current batch:\n${input.glossaryContext}` : ''}
+${input.selectedLineIds?.length ? `Selected line ids: ${input.selectedLineIds.slice(0, 40).join(', ')}` : ''}
+Host: ${input.host}.`;
+}
+
+export type PromptTemplateId = 'fix-timing' | 'translate' | 'typeset-signs' | 'build-glossary';
+
+export interface PromptTemplate {
+  id: PromptTemplateId;
+  title: string;
+  description: string;
+  requiresAss: boolean;
+  build(input: { selectedIds: string[]; lineCount: number; mode: SubtitleMode }): string;
+}
+
+export const PROMPT_TEMPLATES: PromptTemplate[] = [
+  {
+    id: 'fix-timing',
+    title: 'Fix timing and grammar',
+    description: 'Align cues to speech and scene cuts, repair punctuation, keep wording.',
+    requiresAss: false,
+    build: ({ selectedIds }) =>
+      `Review the ${selectedIds.length ? `selected ${selectedIds.length} lines` : 'whole script'}. ` +
+      'Use the scene boundaries and audio activity to tighten starts and ends, remove accidental overlaps, and fix punctuation/typos. ' +
+      'Do not rewrite dialogue or change meaning. Show a short summary of each batch.',
+  },
+  {
+    id: 'translate',
+    title: 'Translate with glossary',
+    description: 'Translate the active range using locked terminology and source lore.',
+    requiresAss: false,
+    build: ({ selectedIds }) =>
+      `Translate ${selectedIds.length ? `the selected lines` : 'the script'} into English. ` +
+      'Honor the glossary exactly, preserve honorific nuance where it matters, keep lines readable at speed, ' +
+      'and search the source material when a term is ambiguous. Keep each line under ~42 characters per row where possible.',
+  },
+  {
+    id: 'typeset-signs',
+    title: 'Typeset on-screen labels',
+    description: 'Find untranslated signs, match their type, and verify placement visually.',
+    requiresAss: true,
+    build: () =>
+      'Scan the video for on-screen text that is not subtitled: station signs, phones, posters, title cards. ' +
+      'For each sign, inspect the frame with the coordinate grid, create or reuse a Sign style, place the translation with apply_ass_typesetting, ' +
+      'then verify with render_subtitles=true. Skip signs smaller than readable size. Stop after 3 attempts per sign.',
+  },
+  {
+    id: 'build-glossary',
+    title: 'Build glossary from context',
+    description: 'Extract characters, honorifics, and recurring terms; lock main names.',
+    requiresAss: false,
+    build: () =>
+      'Build a glossary from the subtitles, source material, and visible signs. Extract character names, places, honorifics, recurring attacks/objects, and sign conventions. ' +
+      'Use glossary_lookup first to avoid duplicates. Keep target terms consistent and note pronunciation or formality constraints. Do not overwrite locked entries.',
+  },
+];
+
+export function getTemplate(id: PromptTemplateId): PromptTemplate {
+  const template = PROMPT_TEMPLATES.find((candidate) => candidate.id === id);
+  if (!template) throw new Error(`Unknown prompt template: ${id}`);
+  return template;
+}
+
+export function isTemplateEnabled(template: PromptTemplate, mode: SubtitleMode): boolean {
+  return !template.requiresAss || mode === 'ass';
+}
+
+export const QUICK_ACTIONS = [
+  { id: 'shift-back', label: 'Shift −100 ms', description: 'Move selected lines earlier.' },
+  { id: 'shift-forward', label: 'Shift +100 ms', description: 'Move selected lines later.' },
+  { id: 'resolve-overlaps', label: 'Fix overlaps', description: 'Resolve overlapping cues.' },
+  { id: 'convert-ass', label: 'Convert to ASS', description: 'Upgrade this project losslessly.' },
+  { id: 'clear-styles', label: 'Clear unused styles', description: 'Remove unreferenced ASS styles.' },
+] as const;

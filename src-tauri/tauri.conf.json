@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Subtitle Agent",
+  "version": "0.1.0",
+  "identifier": "studio.subtitleagent.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build:ui",
+    "frontendDist": "../apps/desktop-ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Subtitle Agent",
+        "width": 1440,
+        "height": 940,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#0B0D10"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Video",
+    "shortDescription": "Local-first SRT and ASS subtitle studio",
+    "longDescription": "Edit SRT and ASS subtitles with exact libass preview and a vision-capable agent that inspects frames, edits lines, and typesets signs.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

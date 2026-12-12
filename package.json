@@ -1,0 +1,44 @@
+{
+  "name": "subtitle-agent",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Local-first, AI-assisted subtitle studio for SRT and ASS workflows",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "vite --config apps/desktop-ui/vite.config.ts",
+    "dev:ui": "vite --config apps/desktop-ui/vite.config.ts",
+    "build": "npm run build:ui",
+    "build:ui": "vite build --config apps/desktop-ui/vite.config.ts",
+    "preview": "vite preview --config apps/desktop-ui/vite.config.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check": "npm run typecheck && npm run test && npm run build:ui",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "fake-indexeddb": "^6.2.0",
+    "jsdom": "^28.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

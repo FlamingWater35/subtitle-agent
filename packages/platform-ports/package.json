@@ -1,0 +1,12 @@
+{
+  "name": "@subtitle-agent/platform-ports",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed boundary interfaces between the app and host capabilities",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts"
+}

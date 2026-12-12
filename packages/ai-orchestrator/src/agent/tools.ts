@@ -1,0 +1,770 @@
+import { z } from 'zod';
+import {
+  type ApplyResult,
+  type AssStyle,
+  type EventChange,
+  type GlossaryEntry,
+  type MediaMetadata,
+  type ParseIssue,
+  type SubtitleDocument,
+  type SubtitleMode,
+  type SubtitleOperation,
+  DEFAULT_STYLE_NAME,
+  createDefaultStyle,
+  createEvent,
+  formatClock,
+  assessBatchSafety,
+  createCheckpoint,
+  cssColorToAssColor,
+  diffText,
+  getModeCapabilities,
+  serializeAss,
+  srtInlineToAss,
+} from '@subtitle-agent/core-domain';
+import type {
+  ContactSheetResult,
+  FileRef,
+  FrameImage,
+  MediaEnginePort,
+  RagStorePort,
+} from '@subtitle-agent/platform-ports';
+import type { ImageContent, ToolSchema } from '../providers/types.js';
+import { estimateTokens } from '../providers/types.js';
+
+export interface EditsResult {
+  applied: boolean;
+  changes: EventChange[];
+  issues: ParseIssue[];
+  requiresApproval: boolean;
+  message: string;
+}
+
+export interface GlossaryWriteResult {
+  entries: GlossaryEntry[];
+  rejected: number;
+  conflicts: Array<{ key: string; resolution: string }>;
+}
+
+export interface AgentToolContext {
+  getDocument(): SubtitleDocument;
+  getGlossary(): GlossaryEntry[];
+  getMedia(): MediaMetadata | null;
+  getMediaFile(): FileRef | null;
+  mediaEngine: MediaEnginePort | null;
+  rag: RagStorePort | null;
+  sourceCount: number;
+  mode: SubtitleMode;
+  allowDestructive: boolean;
+  signal?: AbortSignal;
+  applyEdits(operations: SubtitleOperation[], reason: string): Promise<EditsResult>;
+  upsertGlossary(entries: Array<{
+    sourceTerm: string;
+    targetTerm: string;
+    aliases?: string[];
+    category?: GlossaryEntry['category'];
+    notes?: string;
+    preferredStyle?: string;
+  }>): Promise<GlossaryWriteResult>;
+  createCheckpoint(label: string): Promise<{ id: string; label: string }>;
+  requestFrameApproval?(summary: string): Promise<boolean>;
+}
+
+export interface ToolExecutionResult {
+  content: string;
+  images?: ImageContent[];
+  isError?: boolean;
+  requiresApproval?: boolean;
+  meta?: Record<string, unknown>;
+}
+
+export interface AgentToolDefinition<T = unknown> {
+  name: string;
+  description: string;
+  schema: z.ZodType<T>;
+  mode: 'all' | 'ass';
+  execute(input: T, ctx: AgentToolContext): Promise<ToolExecutionResult>;
+}
+
+const ms = z.number().int().min(0).max(24 * 60 * 60 * 1000);
+const id = z.string().min(1);
+
+const timelineFields = {
+  startMs: ms,
+  endMs: ms,
+  text: z.string().min(1).max(20_000),
+  style: z.string().optional(),
+  layer: z.number().int().min(0).max(100).optional(),
+  actor: z.string().max(200).optional(),
+  category: z.enum(['dialogue', 'sign', 'karaoke', 'note']).optional(),
+  isComment: z.boolean().optional(),
+};
+
+const batchEditSchema = z.object({
+  reason: z.string().min(3).max(500).describe('Why this edit is being made.'),
+  ops: z
+    .array(
+      z.discriminatedUnion('op', [
+        z.object({
+          op: z.literal('insert'),
+          line: z.object(timelineFields),
+        }),
+        z.object({
+          op: z.literal('update'),
+          id,
+          line: z.object(timelineFields).partial(),
+        }),
+        z.object({
+          op: z.literal('delete'),
+          id,
+        }),
+      ]),
+    )
+    .min(1)
+    .max(100),
+});
+
+const shiftTimingSchema = z.object({
+  target: z.object({
+    ids: z.array(id).max(500).optional(),
+    range_ms: z.tuple([ms, ms]).optional(),
+  }),
+  delta_ms: z.number().int().min(-60_000).max(60_000),
+});
+
+function lineLabel(event: { index: number; startMs: number; endMs: number; style: string; actor: string; rawText: string; id: string }): string {
+  const text = event.rawText.replace(/\s+/g, ' ').slice(0, 220);
+  return `#${event.index + 1} [${event.id}] ${formatClock(event.startMs)}–${formatClock(event.endMs)} ${event.style}${event.actor ? ` (${event.actor})` : ''}: ${text}`;
+}
+
+function summarizeChanges(changes: EventChange[]): string {
+  if (changes.length === 0) return 'No document changes.';
+  const counts = changes.reduce(
+    (acc, change) => {
+      acc[change.kind] += 1;
+      return acc;
+    },
+    { added: 0, removed: 0, modified: 0 },
+  );
+  const detail = changes
+    .slice(0, 30)
+    .map((change) => {
+      const event = change.after ?? change.before!;
+      if (change.kind === 'added') return `+ ${lineLabel(event)}`;
+      if (change.kind === 'removed') return `- ${lineLabel(event)}`;
+      const fields = change.changedFields.join(', ');
+      return `~ ${lineLabel(event)} [${fields}]`;
+    })
+    .join('\n');
+  return `${counts.added} added, ${counts.removed} removed, ${counts.modified} modified\n${detail}`;
+}
+
+function requireMedia(ctx: AgentToolContext): { engine: MediaEnginePort; file: FileRef } {
+  if (!ctx.mediaEngine || !ctx.getMediaFile()) {
+    throw new Error('No video is loaded. Ask the user to open a video before inspecting frames.');
+  }
+  return { engine: ctx.mediaEngine, file: ctx.getMediaFile()! };
+}
+
+const getProjectOverviewTool: AgentToolDefinition<Record<string, never>> = {
+  name: 'get_project_overview',
+  description:
+    'Return the video resolution, FPS, duration, subtitle format, line count, style names, and scene boundaries. Call this first.',
+  mode: 'all',
+  schema: z.object({}),
+  async execute(_input, ctx) {
+    const doc = ctx.getDocument();
+    const media = ctx.getMedia();
+    const caps = getModeCapabilities(ctx.mode);
+    const scenes = media?.sceneBoundariesMs ?? [];
+    const scenePreview = scenes.slice(0, 24).map((value) => formatClock(value));
+    const text = [
+      `Format: ${doc.format.toUpperCase()}${caps.canTypesetSigns ? ' (typesetting enabled)' : ' (styles disabled)'}`,
+      `PlayRes: ${doc.scriptInfo.playResX}×${doc.scriptInfo.playResY}`,
+      media ? `Video: ${media.fileName} · ${media.width}×${media.height} · ${media.fps.toFixed(3)} fps · ${formatClock(media.durationMs)}` : 'Video: none loaded',
+      media ? `Container/codec: ${media.container} / ${media.videoCodec} + ${media.audioCodec}` : '',
+      `Lines: ${doc.events.length} (${doc.events.filter((event) => event.isComment).length} comments)`,
+      `Styles: ${Object.keys(doc.styles).join(', ')}`,
+      `Scene cuts: ${scenes.length}${scenePreview.length ? ` — ${scenePreview.join(', ')}${scenes.length > 24 ? ' …' : ''}` : ''}`,
+      `Glossary terms: ${ctx.getGlossary().length} · Source chunks available: ${ctx.sourceCount}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return { content: text, meta: { lineCount: doc.events.length, sceneCount: scenes.length } };
+  },
+};
+
+const querySubtitlesSchema = z.object({
+  start_ms: ms.optional(),
+  end_ms: ms.optional(),
+  search_text: z.string().max(300).optional(),
+  style: z.string().optional(),
+  category: z.enum(['dialogue', 'sign', 'karaoke', 'note']).optional(),
+  limit: z.number().int().min(1).max(50).default(30),
+  offset: z.number().int().min(0).default(0),
+});
+
+const querySubtitlesTool: AgentToolDefinition<z.infer<typeof querySubtitlesSchema>> = {
+  name: 'query_subtitles',
+  description:
+    'Read a page of subtitle lines. Filter by time range, text, style, or category. Returns stable ids for editing. Max 50 lines per page; use offset to paginate.',
+  mode: 'all',
+  schema: querySubtitlesSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    const search = input.search_text?.toLowerCase();
+    const filtered = doc.events.filter((event) => {
+      if (input.start_ms !== undefined && event.endMs < input.start_ms) return false;
+      if (input.end_ms !== undefined && event.startMs > input.end_ms) return false;
+      if (input.style && event.style !== input.style) return false;
+      if (input.category && event.category !== input.category) return false;
+      if (search && !event.rawText.toLowerCase().includes(search)) return false;
+      return true;
+    });
+    const page = filtered.slice(input.offset, input.offset + input.limit);
+    const content =
+      page.length === 0
+        ? `No lines matched. Total in document: ${doc.events.length}.`
+        : [
+            `${filtered.length} matching lines; showing ${input.offset + 1}–${input.offset + page.length}.`,
+            ...page.map(lineLabel),
+          ].join('\n');
+    return {
+      content,
+      meta: {
+        total: filtered.length,
+        returned: page.length,
+        hasMore: input.offset + page.length < filtered.length,
+      },
+    };
+  },
+};
+
+const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
+  name: 'batch_edit_subtitles',
+  description:
+    'Atomically insert, update, or delete subtitle lines. Prefer small purposeful batches (<= 30). Times are integer milliseconds. Text is lossless: include ASS override tags when typesetting. The batch is sanitized and can be reverted as one undo step.',
+  mode: 'all',
+  schema: batchEditSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    const operations: SubtitleOperation[] = [];
+    for (const op of input.ops) {
+      if (op.op === 'insert') {
+        const event = createEvent({
+          startMs: op.line.startMs,
+          endMs: op.line.endMs,
+          rawText: op.line.text,
+          style: op.line.style ?? (doc.styles[DEFAULT_STYLE_NAME] ? DEFAULT_STYLE_NAME : Object.keys(doc.styles)[0]),
+          layer: op.line.layer ?? 0,
+          actor: op.line.actor ?? '',
+          category: op.line.category ?? 'dialogue',
+          isComment: op.line.isComment ?? false,
+          lastModifiedBy: 'agent',
+        });
+        operations.push({ type: 'insert', event });
+      } else if (op.op === 'update') {
+        const existing = doc.events.find((event) => event.id === op.id);
+        if (!existing) throw new Error(`Line id "${op.id}" was not found. Query current ids first.`);
+        const patch: Partial<typeof existing> = { lastModifiedBy: 'agent' };
+        if (op.line.startMs !== undefined) patch.startMs = op.line.startMs;
+        if (op.line.endMs !== undefined) patch.endMs = op.line.endMs;
+        if (op.line.text !== undefined) {
+          patch.rawText = ctx.mode === 'ass' ? op.line.text : srtInlineToAss(op.line.text);
+        }
+        if (op.line.style !== undefined) patch.style = op.line.style;
+        if (op.line.layer !== undefined) patch.layer = op.line.layer;
+        if (op.line.actor !== undefined) patch.actor = op.line.actor;
+        if (op.line.category !== undefined) patch.category = op.line.category;
+        if (op.line.isComment !== undefined) patch.isComment = op.line.isComment;
+        operations.push({ type: 'update', id: op.id, patch });
+      } else {
+        if (!doc.events.some((event) => event.id === op.id)) {
+          throw new Error(`Line id "${op.id}" was not found. Query current ids first.`);
+        }
+        operations.push({ type: 'delete', id: op.id });
+      }
+    }
+
+    const safety = assessBatchSafety(doc, operations);
+    if (safety.requiresApproval && !ctx.allowDestructive) {
+      return {
+        content: `${safety.reason} This needs explicit approval before it is applied. Ask the user to approve the deletion, then retry with approval enabled.`,
+        requiresApproval: true,
+        meta: { deletedCount: safety.deletedCount, deletedRatio: safety.deletedRatio },
+      };
+    }
+    const result = await ctx.applyEdits(operations, input.reason);
+    if (!result.applied) {
+      return { content: result.message, isError: true, meta: { changes: result.changes.length } };
+    }
+    return {
+      content: `${result.message}\n${summarizeChanges(result.changes)}`,
+      meta: { changes: result.changes.length, issues: result.issues.length },
+    };
+  },
+};
+
+const shiftTimingTool: AgentToolDefinition<z.infer<typeof shiftTimingSchema>> = {
+  name: 'shift_timing',
+  description:
+    'Shift start and end times of selected lines or a time range by delta_ms. Deterministic; no other fields change.',
+  mode: 'all',
+  schema: shiftTimingSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    const ids = new Set(input.target.ids ?? []);
+    const range = input.target.range_ms;
+    const targets = doc.events.filter((event) => {
+      if (ids.size > 0) return ids.has(event.id);
+      if (range) return event.startMs < range[1] && event.endMs > range[0];
+      return false;
+    });
+    if (targets.length === 0) return { content: 'No lines matched the timing target.', isError: true };
+    const operations: SubtitleOperation[] = targets.map((event) => ({
+      type: 'update',
+      id: event.id,
+      patch: {
+        startMs: Math.max(0, event.startMs + input.delta_ms),
+        endMs: Math.max(0, event.endMs + input.delta_ms),
+        lastModifiedBy: 'agent',
+      },
+    }));
+    const result = await ctx.applyEdits(operations, `Shift ${targets.length} lines by ${input.delta_ms} ms`);
+    return {
+      content: result.applied
+        ? `Shifted ${targets.length} lines by ${input.delta_ms} ms.\n${summarizeChanges(result.changes)}`
+        : result.message,
+      isError: !result.applied,
+      meta: { count: targets.length },
+    };
+  },
+};
+
+const glossaryLookupSchema = z.object({ terms: z.array(z.string().min(1)).min(1).max(30) });
+
+const glossaryLookupTool: AgentToolDefinition<z.infer<typeof glossaryLookupSchema>> = {
+  name: 'glossary_lookup',
+  description:
+    'Look up established character names, honorifics, recurring terms, and sign conventions. Use before translating or renaming anything.',
+  mode: 'all',
+  schema: glossaryLookupSchema,
+  async execute(input, ctx) {
+    const glossary = ctx.getGlossary();
+    const doc = ctx.getDocument();
+    const lines: string[] = [];
+    for (const term of input.terms) {
+      const needle = term.toLowerCase();
+      const hits = glossary.filter(
+        (entry) =>
+          entry.sourceTerm.toLowerCase().includes(needle) ||
+          entry.targetTerm.toLowerCase().includes(needle) ||
+          entry.aliases.some((alias) => alias.toLowerCase().includes(needle)),
+      );
+      if (hits.length === 0) {
+        const occurrences = doc.events.filter((event) =>
+          event.rawText.toLowerCase().includes(needle),
+        ).length;
+        lines.push(`${term}: no glossary entry; ${occurrences} occurrence(s) in the script.`);
+      } else {
+        for (const entry of hits) {
+          lines.push(
+            `${term}: ${entry.sourceTerm} → ${entry.targetTerm} (${entry.category}${entry.lockedByUser ? ', locked' : ''})${entry.aliases.length ? ` aliases: ${entry.aliases.join(', ')}` : ''}${entry.notes ? ` — ${entry.notes}` : ''}`,
+          );
+        }
+      }
+    }
+    return { content: lines.join('\n') };
+  },
+};
+
+const glossaryUpsertSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        source_term: z.string().min(1).max(120),
+        target_term: z.string().min(1).max(200),
+        category: z
+          .enum(['character', 'location', 'honorific', 'term', 'sign_convention'])
+          .optional(),
+        aliases: z.array(z.string().max(120)).max(12).optional(),
+        notes: z.string().max(500).optional(),
+        preferred_style: z.string().max(80).optional(),
+      }),
+    )
+    .min(1)
+    .max(25),
+});
+
+const glossaryUpsertTool: AgentToolDefinition<z.infer<typeof glossaryUpsertSchema>> = {
+  name: 'glossary_upsert',
+  description:
+    'Add or update glossary terms. User-locked entries cannot be overwritten; the existing locked value is returned.',
+  mode: 'all',
+  schema: glossaryUpsertSchema,
+  async execute(input, ctx) {
+    const result = await ctx.upsertGlossary(
+      input.entries.map((entry) => ({
+        sourceTerm: entry.source_term,
+        targetTerm: entry.target_term,
+        aliases: entry.aliases,
+        category: entry.category,
+        notes: entry.notes,
+        preferredStyle: entry.preferred_style,
+      })),
+    );
+    const conflicts = result.conflicts
+      .map((conflict) => `${conflict.key}: ${conflict.resolution}`)
+      .join('\n');
+    return {
+      content: `${result.entries.length} glossary terms stored.${result.rejected ? ` ${result.rejected} rejected.` : ''}${conflicts ? `\n${conflicts}` : ''}`,
+      meta: { total: result.entries.length, rejected: result.rejected },
+    };
+  },
+};
+
+const inspectVideoRangeSchema = z.object({
+  start_ms: ms,
+  end_ms: ms,
+  max_frames: z.union([z.literal(4), z.literal(6), z.literal(9), z.literal(12)]).default(9),
+  strategy: z.enum(['uniform', 'scene_changes']).default('scene_changes'),
+  render_subtitles: z.boolean().default(false),
+});
+
+const inspectVideoRangeTool: AgentToolDefinition<z.infer<typeof inspectVideoRangeSchema>> = {
+  name: 'inspect_video_range',
+  description:
+    'Return one timestamped contact-sheet image for a time range. Use this to scan signs, speaker changes, and scene context cheaply. Tiles are labeled with timestamps.',
+  mode: 'all',
+  schema: inspectVideoRangeSchema,
+  async execute(input, ctx) {
+    const { engine, file } = requireMedia(ctx);
+    if (input.end_ms <= input.start_ms) throw new Error('end_ms must be greater than start_ms.');
+    const doc = ctx.getDocument();
+    const sheet: ContactSheetResult = await engine.createContactSheet({
+      file,
+      startMs: input.start_ms,
+      endMs: input.end_ms,
+      maxFrames: input.max_frames,
+      strategy: input.strategy,
+      sceneBoundariesMs: ctx.getMedia()?.sceneBoundariesMs ?? [],
+      columns: input.max_frames === 12 ? 4 : 3,
+      renderSubtitles: input.render_subtitles && ctx.mode === 'ass',
+      assText: ctx.mode === 'ass' ? serializeAss(doc) : undefined,
+    });
+    const frameTable = sheet.frames
+      .map((frame, index) => `#${index + 1} ${formatClock(frame.timestampMs)}`)
+      .join(' · ');
+    const image: ImageContent = {
+      type: 'image',
+      dataUrl: sheet.dataUrl,
+      mimeType: 'image/jpeg',
+      alt: `Contact sheet ${formatClock(input.start_ms)}–${formatClock(input.end_ms)}`,
+    };
+    return {
+      content: `Contact sheet ${formatClock(input.start_ms)}–${formatClock(input.end_ms)} (${sheet.width}×${sheet.height}). Tiles: ${frameTable}`,
+      images: [image],
+      meta: { frameTimestamps: sheet.frames.map((frame) => frame.timestampMs) },
+    };
+  },
+};
+
+const inspectFrameSchema = z.object({
+  timestamp_ms: ms,
+  render_subtitles: z.boolean().default(false),
+  show_coord_grid: z.boolean().default(false),
+  crop_norm: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  sample_color_at: z.tuple([z.number(), z.number()]).optional(),
+});
+
+const inspectFrameTool: AgentToolDefinition<z.infer<typeof inspectFrameSchema>> = {
+  name: 'inspect_frame',
+  description:
+    'Return one high-resolution frame at an exact timestamp. Enable show_coord_grid to estimate \\pos coordinates. crop_norm is [x,y,w,h] in 0–1 source coordinates. sample_color_at samples the median color at a pixel.',
+  mode: 'all',
+  schema: inspectFrameSchema,
+  async execute(input, ctx) {
+    const { engine, file } = requireMedia(ctx);
+    const doc = ctx.getDocument();
+    const frames: FrameImage[] = await engine.extractFrames({
+      file,
+      timestampsMs: [input.timestamp_ms],
+      cropNorm: input.crop_norm,
+      showCoordinateGrid: input.show_coord_grid,
+      renderSubtitles: input.render_subtitles && ctx.mode === 'ass',
+      assText: ctx.mode === 'ass' ? serializeAss(doc) : undefined,
+    });
+    const frame = frames[0];
+    if (!frame) return { content: 'No frame could be extracted at that timestamp.', isError: true };
+    let colorText = '';
+    if (input.sample_color_at) {
+      const sample = await engine.sampleColor(
+        file,
+        input.timestamp_ms,
+        input.sample_color_at[0],
+        input.sample_color_at[1],
+      );
+      colorText = `\nSampled color at (${input.sample_color_at.join(', ')}): ${sample.colorHex}`;
+    }
+    return {
+      content: `Frame at ${formatClock(frame.timestampMs)} (${frame.width}×${frame.height})${input.show_coord_grid ? ' with a 10% PlayRes coordinate grid' : ''}.${colorText}`,
+      images: [
+        {
+          type: 'image',
+          dataUrl: frame.dataUrl,
+          mimeType: 'image/jpeg',
+          alt: `Frame at ${formatClock(frame.timestampMs)}`,
+        },
+      ],
+      meta: { timestampMs: frame.timestampMs },
+    };
+  },
+};
+
+const searchSourceSchema = z.object({
+  query: z.string().min(2).max(500),
+  top_k: z.number().int().min(1).max(8).default(5),
+  chapter_hint: z.string().max(200).optional(),
+});
+
+const searchSourceTool: AgentToolDefinition<z.infer<typeof searchSourceSchema>> = {
+  name: 'search_source_material',
+  description:
+    'Hybrid keyword/semantic search over the user-provided novel or reference text. Use it for lore, spellings, relationships, and exact proper nouns.',
+  mode: 'all',
+  schema: searchSourceSchema,
+  async execute(input, ctx) {
+    if (!ctx.rag || ctx.sourceCount === 0) {
+      return { content: 'No source material is attached to this project.', isError: true };
+    }
+    const hits = await ctx.rag.search(input.query, null, {
+      topK: input.top_k,
+      chapterHint: input.chapter_hint,
+    });
+    if (hits.length === 0) return { content: `No source chunks matched "${input.query}".` };
+    const content = hits
+      .map(
+        (hit, index) =>
+          `[${index + 1}] ${hit.chunk.sourceName} · ${hit.chunk.chapterTitle} (score ${hit.score.toFixed(3)})\n${hit.chunk.text.slice(0, 1_200)}`,
+      )
+      .join('\n\n');
+    return { content, meta: { topScore: hits[0]?.score ?? 0, returned: hits.length } };
+  },
+};
+
+const assStyleInputSchema = z
+  .object({
+    name: z.string().min(1).max(80),
+    fontName: z.string().max(200).optional(),
+    fontSize: z.number().min(1).max(400).optional(),
+    primaryColor: z.string().max(30).optional(),
+    secondaryColor: z.string().max(30).optional(),
+    outlineColor: z.string().max(30).optional(),
+    backColor: z.string().max(30).optional(),
+    bold: z.boolean().optional(),
+    italic: z.boolean().optional(),
+    underline: z.boolean().optional(),
+    strikeOut: z.boolean().optional(),
+    scaleX: z.number().min(1).max(1000).optional(),
+    scaleY: z.number().min(1).max(1000).optional(),
+    spacing: z.number().min(-100).max(300).optional(),
+    angle: z.number().min(-360).max(360).optional(),
+    borderStyle: z.union([z.literal(1), z.literal(3)]).optional(),
+    outline: z.number().min(0).max(50).optional(),
+    shadow: z.number().min(0).max(50).optional(),
+    alignment: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]).optional(),
+    marginL: z.number().min(0).max(2000).optional(),
+    marginR: z.number().min(0).max(2000).optional(),
+    marginV: z.number().min(0).max(2000).optional(),
+    encoding: z.number().min(0).max(255).optional(),
+  })
+  .strict();
+
+const manageStylesSchema = z.object({
+  action: z.enum(['list', 'upsert', 'delete']),
+  style: assStyleInputSchema.optional(),
+  name: z.string().min(1).max(80).optional(),
+});
+
+const manageAssStylesTool: AgentToolDefinition<z.infer<typeof manageStylesSchema>> = {
+  name: 'manage_ass_styles',
+  description:
+    'List, create/update, or delete ASS styles. Use styles to keep sign and dialogue typography consistent. ASS mode only.',
+  mode: 'ass',
+  schema: manageStylesSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    if (input.action === 'list') {
+      const lines = Object.values(doc.styles).map(
+        (style) =>
+          `${style.name}: ${style.fontName} ${style.fontSize}px ${style.primaryColor} align ${style.alignment} outline ${style.outline} shadow ${style.shadow}`,
+      );
+      return { content: lines.join('\n') };
+    }
+    if (input.action === 'delete') {
+      const name = input.name ?? input.style?.name;
+      if (!name) throw new Error('Specify name for delete.');
+      if (Object.keys(doc.styles).length <= 1) throw new Error('The document needs at least one style.');
+      if (doc.events.some((event) => event.style === name)) {
+        throw new Error(`Style "${name}" is still used by subtitle lines. Reassign them first.`);
+      }
+      const result = await ctx.applyEdits([{ type: 'deleteStyle', name }], `Delete ASS style ${name}`);
+      return { content: result.applied ? `Deleted style ${name}.` : result.message, isError: !result.applied };
+    }
+    if (!input.style) throw new Error('Provide style for upsert.');
+    const existing = doc.styles[input.style.name];
+    const merged: AssStyle = {
+      ...createDefaultStyle(input.style.name),
+      ...(existing ?? {}),
+      ...Object.fromEntries(
+        Object.entries(input.style).filter(([, value]) => value !== undefined),
+      ),
+      name: input.style.name,
+    };
+    const result = await ctx.applyEdits(
+      [{ type: 'upsertStyle', style: merged }],
+      `Upsert ASS style ${input.style.name}`,
+    );
+    return {
+      content: result.applied
+        ? `${existing ? 'Updated' : 'Created'} style ${input.style.name}.`
+        : result.message,
+      isError: !result.applied,
+    };
+  },
+};
+
+const applyTypesettingSchema = z.object({
+  line_id: id,
+  style: z.string().optional(),
+  pos: z.tuple([z.number(), z.number()]).optional(),
+  move: z
+    .tuple([z.number(), z.number(), z.number(), z.number(), z.number().optional(), z.number().optional()])
+    .optional(),
+  rotation_z: z.number().min(-360).max(360).optional(),
+  colors: z
+    .object({
+      primary: z.string().optional(),
+      outline: z.string().optional(),
+      back: z.string().optional(),
+    })
+    .optional(),
+  fade: z.tuple([z.number().min(0).max(10_000), z.number().min(0).max(10_000)]).optional(),
+  raw_override_tags: z.string().max(2_000).optional(),
+});
+
+function normalizeColor(value: string): string {
+  if (/^&H/i.test(value)) return value.toUpperCase();
+  return cssColorToAssColor(value, 0);
+}
+
+const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingSchema>> = {
+  name: 'apply_ass_typesetting',
+  description:
+    'Apply structured ASS typesetting to one line: position, move, rotation, colors, fades, style. Builds valid override tags without string concatenation. ASS mode only.',
+  mode: 'ass',
+  schema: applyTypesettingSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    const event = doc.events.find((candidate) => candidate.id === input.line_id);
+    if (!event) throw new Error(`Line id "${input.line_id}" was not found.`);
+    const tags: string[] = [];
+    if (input.pos) tags.push(`\\pos(${Math.round(input.pos[0])},${Math.round(input.pos[1])})`);
+    if (input.move) {
+      const [x1, y1, x2, y2, t1, t2] = input.move;
+      const timing = t1 !== undefined ? `${Math.round(t1)},${Math.round(t2 ?? t1)}` : '';
+      tags.push(`\\move(${Math.round(x1)},${Math.round(y1)},${Math.round(x2)},${Math.round(y2)}${timing ? `,${timing}` : ''})`);
+    }
+    if (input.rotation_z !== undefined) tags.push(`\\frz${input.rotation_z}`);
+    if (input.fade) tags.push(`\\fad(${Math.round(input.fade[0])},${Math.round(input.fade[1])})`);
+    if (input.colors?.primary) tags.push(`\\c${normalizeColor(input.colors.primary)}`);
+    if (input.colors?.outline) tags.push(`\\3c${normalizeColor(input.colors.outline)}`);
+    if (input.colors?.back) tags.push(`\\4c${normalizeColor(input.colors.back)}`);
+    if (input.raw_override_tags) tags.push(input.raw_override_tags.replace(/^\{+|\}+$/g, ''));
+    if (tags.length === 0 && !input.style) {
+      throw new Error('Provide at least one typesetting field.');
+    }
+    const prefix = tags.length > 0 ? `{${tags.join('')}}` : '';
+    const patch: Partial<typeof event> = {
+      rawText: prefix + event.rawText,
+      lastModifiedBy: 'agent',
+      category: event.category === 'dialogue' ? 'sign' : event.category,
+      ...(input.style ? { style: input.style } : {}),
+    };
+    const result = await ctx.applyEdits(
+      [{ type: 'update', id: event.id, patch }],
+      `Typeset line ${event.index + 1}`,
+    );
+    if (!result.applied) return { content: result.message, isError: true };
+    return {
+      content: `Typeset line #${event.index + 1}. New text: ${patch.rawText?.slice(0, 400)}. Inspect the composited frame to verify placement.`,
+      meta: { tags, lineId: event.id },
+    };
+  },
+};
+
+const checkpointSchema = z.object({ label: z.string().min(1).max(120) });
+const createCheckpointTool: AgentToolDefinition<z.infer<typeof checkpointSchema>> = {
+  name: 'create_checkpoint',
+  description:
+    'Snapshot the document and glossary before a risky refactor. A checkpoint is also created automatically before every run.',
+  mode: 'all',
+  schema: checkpointSchema,
+  async execute(input, ctx) {
+    const checkpoint = await ctx.createCheckpoint(input.label);
+    return { content: `Checkpoint "${checkpoint.label}" created (${checkpoint.id}).` };
+  },
+};
+
+export const AGENT_TOOLS: AgentToolDefinition<any>[] = [
+  getProjectOverviewTool,
+  inspectVideoRangeTool,
+  inspectFrameTool,
+  querySubtitlesTool,
+  batchEditTool,
+  shiftTimingTool,
+  glossaryLookupTool,
+  glossaryUpsertTool,
+  searchSourceTool,
+  manageAssStylesTool,
+  applyTypesettingTool,
+  createCheckpointTool,
+];
+
+export function getToolsForMode(mode: SubtitleMode, hasSources: boolean): AgentToolDefinition<any>[] {
+  return AGENT_TOOLS.filter((tool) => {
+    if (tool.mode === 'ass' && mode !== 'ass') return false;
+    if (tool.name === 'search_source_material' && !hasSources) return false;
+    return true;
+  });
+}
+
+export function toToolSchema(tool: AgentToolDefinition<any>): ToolSchema {
+  const jsonSchema = z.toJSONSchema(tool.schema, {
+    target: 'draft-2020-12',
+    io: 'input',
+    unrepresentable: 'any',
+  }) as Record<string, unknown>;
+  delete jsonSchema.$schema;
+  return {
+    name: tool.name,
+    description: tool.description,
+    parameters: jsonSchema,
+  };
+}
+
+export function getToolSchemas(mode: SubtitleMode, hasSources: boolean): ToolSchema[] {
+  return getToolsForMode(mode, hasSources).map(toToolSchema);
+}
+
+export function findTool(name: string, mode: SubtitleMode, hasSources: boolean): AgentToolDefinition<any> | null {
+  return getToolsForMode(mode, hasSources).find((tool) => tool.name === name) ?? null;
+}
+
+export function formatToolPreview(name: string, args: unknown): string {
+  const text = JSON.stringify(args ?? {});
+  const clipped = text.length > 180 ? `${text.slice(0, 180)}…` : text;
+  return `${name} ${clipped}${estimateTokens(text) > 200 ? ' (large payload)' : ''}`;
+}
+
+export { diffText };
+export { createCheckpoint };

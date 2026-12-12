@@ -1,0 +1,400 @@
+﻿import { describe, expect, it, vi } from 'vitest';
+import type { HttpClientPort, HttpRequestInit, HttpResponseLike } from '@subtitle-agent/platform-ports';
+import { createDemoGlossary, createDemoSubtitleDocument } from '@subtitle-agent/core-domain';
+import { commitOperations } from '@subtitle-agent/core-domain';
+import {
+  AGENT_TOOLS,
+  getToolSchemas,
+  getToolsForMode,
+  toToolSchema,
+  type AgentToolContext,
+} from './tools.js';
+import { runAgent } from './loop.js';
+import { compactMessages } from './compactor.js';
+import { planFrameTimestamps } from './frame-planner.js';
+import { createProviderConfig } from '../providers/registry.js';
+import { estimateMessageTokens, type ChatMessage } from '../providers/types.js';
+
+class MockHttp implements HttpClientPort {
+  readonly requests: Array<{ url: string; init: HttpRequestInit }> = [];
+  constructor(
+    private readonly responses: Array<() => HttpResponseLike>,
+  ) {}
+  async request(url: string, init: HttpRequestInit = {}): Promise<HttpResponseLike> {
+    this.requests.push({ url, init });
+    const factory = this.responses.shift();
+    if (!factory) throw new Error('No mock response queued.');
+    return factory();
+  }
+}
+
+function jsonResponse(data: unknown, status = 200): HttpResponseLike {
+  const text = JSON.stringify(data);
+  return {
+    status,
+    headers: {},
+    body: null,
+    text: async () => text,
+    json: async <T = unknown>() => data as T,
+  };
+}
+
+function toolCallResponse(name: string, args: unknown) {
+  return jsonResponse({
+    choices: [
+      {
+        message: {
+          content: '',
+          tool_calls: [
+            {
+              id: `call_${name}`,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) },
+            },
+          ],
+        },
+        finish_reason: 'tool_calls',
+      },
+    ],
+    usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+  });
+}
+
+function contentResponse(text: string) {
+  return jsonResponse({
+    choices: [{ message: { content: text }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 50, completion_tokens: 5, total_tokens: 55 },
+  });
+}
+
+function createContext(allowDestructive = false, mode: 'ass' | 'srt' = 'ass') {
+  let document = createDemoSubtitleDocument();
+  if (mode === 'srt') {
+    document = { ...document, format: 'srt', styles: {} };
+  }
+  const edits = vi.fn(async (operations: Parameters<typeof commitOperations>[1], reason: string) => {
+    const result = commitOperations(document, operations);
+    document = result.document;
+    return {
+      applied: true,
+      changes: result.changes,
+      issues: result.issues,
+      requiresApproval: false,
+      message: `${reason}: applied ${result.changes.length} change(s).`,
+    };
+  });
+  const context: AgentToolContext = {
+    getDocument: () => document,
+    getGlossary: () => createDemoGlossary(),
+    getMedia: () => ({
+      sourceUri: 'video',
+      playbackUrl: 'blob:video',
+      fileName: 'ep01.mkv',
+      container: 'matroska',
+      videoCodec: 'h264',
+      audioCodec: 'aac',
+      width: 1920,
+      height: 1080,
+      fps: 23.976,
+      durationMs: 1_440_000,
+      needsProxyRemux: false,
+      embeddedFontNames: [],
+      sceneBoundariesMs: [0, 10_000, 20_000],
+    }),
+    getMediaFile: () => ({
+      ref: 'video',
+      name: 'ep01.mkv',
+      path: null,
+      size: 1000,
+      mimeType: 'video/x-matroska',
+      lastModified: 0,
+    }),
+    mediaEngine: {
+      probe: async () => ({}) as never,
+      createPlaybackSource: async () => ({ url: '', tokenized: false, mimeType: '', release: async () => undefined }),
+      extractFrames: async (request) =>
+        request.timestampsMs.map((timestampMs) => ({
+          timestampMs,
+          dataUrl: 'data:image/jpeg;base64,AAAA',
+          width: 1280,
+          height: 720,
+          label: `#1 ${timestampMs}`,
+        })),
+      createContactSheet: async (request) => ({
+        dataUrl: 'data:image/jpeg;base64,BBBB',
+        width: 1280,
+        height: 720,
+        frames: [],
+        generatedAtMs: 0,
+      }),
+      analyzeScenes: async () => ({ sceneBoundariesMs: [0, 10_000], speechSegments: [] }),
+      extractWaveform: async () => [0.1, 0.5],
+      burnInFrame: async () => null,
+      sampleColor: async (_file, timestampMs) => ({
+        timestampMs,
+        colorHex: '#FACC15',
+        width: 1920,
+        height: 1080,
+      }),
+    },
+    rag: {
+      ingestSource: async () => undefined,
+      search: async () => [
+        {
+          chunk: {
+            id: 'c1',
+            sourceId: 's1',
+            sourceName: 'novel.txt',
+            chapterTitle: 'Chapter 1',
+            chunkIndex: 0,
+            text: 'The last train only runs at midnight.',
+            tokenEstimate: 10,
+          },
+          score: 1,
+          lexicalScore: 1,
+          vectorScore: null,
+        },
+      ],
+      listSources: async () => [],
+      removeSource: async () => undefined,
+      clear: async () => undefined,
+    },
+    sourceCount: 1,
+    mode,
+    allowDestructive,
+    applyEdits: edits as never,
+    upsertGlossary: async () => ({ entries: createDemoGlossary(), rejected: 0, conflicts: [] }),
+    createCheckpoint: async (label) => ({ id: 'cp', label }),
+  };
+  return { context, edits, getDocument: () => document };
+}
+
+describe('agent tool schemas', () => {
+  it('filters ASS tools in SRT mode and omits source search when empty', () => {
+    const srtTools = getToolsForMode('srt', false).map((tool) => tool.name);
+    expect(srtTools).not.toContain('apply_ass_typesetting');
+    expect(srtTools).not.toContain('search_source_material');
+    expect(srtTools).toContain('batch_edit_subtitles');
+    expect(getToolSchemas('ass', true).length).toBeGreaterThan(srtTools.length);
+  });
+
+  it('emits JSON schemas accepted by providers', () => {
+    const schema = toToolSchema(AGENT_TOOLS.find((tool) => tool.name === 'query_subtitles')!);
+    expect(schema.parameters.type).toBe('object');
+    expect(schema.parameters).not.toHaveProperty('$schema');
+    expect(JSON.stringify(schema.parameters)).toContain('limit');
+  });
+});
+
+describe('agent tools', () => {
+  it('queries with filters and pagination', async () => {
+    const { context } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'query_subtitles')!;
+    const result = await tool.execute({ search_text: 'the', limit: 2, offset: 0 }, context);
+    expect(result.content).toContain('the');
+    expect(result.meta?.hasMore).toBe(true);
+  });
+
+  it('applies a batch update through the dispatcher', async () => {
+    const { context, edits, getDocument } = createContext();
+    const id = getDocument().events[0]!.id;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'batch_edit_subtitles')!;
+    const result = await tool.execute(
+      {
+        reason: 'Fix punctuation',
+        ops: [{ op: 'update', id, line: { text: 'The last train leaves at midnight.' } }],
+      },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(edits).toHaveBeenCalledOnce();
+    expect(getDocument().events[0]?.rawText).toBe('The last train leaves at midnight.');
+  });
+
+  it('blocks a destructive batch until approval', async () => {
+    const { context, edits, getDocument } = createContext(false);
+    const ids = getDocument().events.slice(0, 4).map((event) => event.id);
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'batch_edit_subtitles')!;
+    const result = await tool.execute(
+      { reason: 'Delete four', ops: ids.map((id) => ({ op: 'delete', id })) },
+      context,
+    );
+    expect(result.requiresApproval).toBe(true);
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it('shifts timing deterministically', async () => {
+    const { context, getDocument } = createContext();
+    const ids = [getDocument().events[0]!.id];
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'shift_timing')!;
+    const before = getDocument().events[0]!;
+    await tool.execute({ target: { ids }, delta_ms: -100 }, context);
+    expect(getDocument().events[0]?.startMs).toBe(before.startMs - 100);
+    expect(getDocument().events[0]?.endMs).toBe(before.endMs - 100);
+  });
+
+  it('builds valid typesetting tags', async () => {
+    const { context, getDocument } = createContext();
+    const id = getDocument().events[0]!.id;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'apply_ass_typesetting')!;
+    const result = await tool.execute(
+      { line_id: id, pos: [960, 200], fade: [150, 150], rotation_z: -4, colors: { primary: '#FFF4D6' } },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    const text = getDocument().events[0]!.rawText;
+    expect(text.startsWith('{\\pos(960,200)\\frz-4\\fad(150,150)\\c')).toBe(true);
+    expect(text).toContain('}');
+  });
+
+  it('returns a contact sheet image', async () => {
+    const { context } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'inspect_video_range')!;
+    const result = await tool.execute(
+      { start_ms: 0, end_ms: 30_000, max_frames: 9, strategy: 'scene_changes', render_subtitles: false },
+      context,
+    );
+    expect(result.images?.[0]?.mimeType).toBe('image/jpeg');
+    expect(result.content).toContain('Contact sheet');
+  });
+
+  it('validates arguments before execution through the loop', async () => {
+    const { context } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'shift_timing')!;
+    const parsed = tool.schema.safeParse({ target: {}, delta_ms: 'nope' });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe('agent loop', () => {
+  const config = createProviderConfig('custom', {
+    baseUrl: 'https://provider.test/v1',
+    modelId: 'vision-tools',
+    capabilities: { vision: true, toolCalling: true, maxContextTokens: 128_000, maxImagesPerTurn: 4 },
+  });
+
+  it('executes a tool then completes', async () => {
+    const http = new MockHttp([
+      () => toolCallResponse('query_subtitles', { search_text: 'Akira', limit: 2 }),
+      () => contentResponse('I found the lines.'),
+    ]);
+    const { context } = createContext();
+    const events: string[] = [];
+    const result = await runAgent({
+      provider: config,
+      apiKey: '',
+      http,
+      systemPrompt: 'You are a subtitle editor.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Find Akira lines.' }] }],
+      tools: getToolsForMode('ass', false),
+      toolContext: context,
+      maxSteps: 4,
+      onEvent: (event) => events.push(event.type),
+    });
+    expect(result.status).toBe('completed');
+    expect(result.finalText).toBe('I found the lines.');
+    expect(result.toolEvents[0]?.status).toBe('ok');
+    expect(result.toolEvents).toHaveLength(1);
+    expect(events).toContain('tool_started');
+    expect(events).toContain('tool_finished');
+    expect(result.usage.totalTokens).toBe(165);
+    const secondBody = JSON.parse(String(http.requests[1]?.init.body));
+    expect(JSON.stringify(secondBody.messages)).toContain('"role":"tool"');
+  });
+
+  it('returns needs_approval without applying a destructive batch', async () => {
+    const { context, getDocument } = createContext();
+    const ids = getDocument().events.slice(0, 4).map((event) => event.id);
+    const http = new MockHttp([
+      () => toolCallResponse('batch_edit_subtitles', { reason: 'Delete four', ops: ids.map((id) => ({ op: 'delete', id })) }),
+    ]);
+    const result = await runAgent({
+      provider: config,
+      apiKey: '',
+      http,
+      systemPrompt: 'You are a subtitle editor.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Delete those.' }] }],
+      tools: getToolsForMode('ass', false),
+      toolContext: context,
+      maxSteps: 2,
+    });
+    expect(result.status).toBe('needs_approval');
+    expect(getDocument().events).toHaveLength(13);
+  });
+
+  it('stops a run when the signal is already aborted', async () => {
+    const { context } = createContext();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await runAgent({
+      provider: config,
+      apiKey: '',
+      http: new MockHttp([]),
+      systemPrompt: 'x',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      tools: [],
+      toolContext: context,
+      signal: controller.signal,
+    });
+    expect(result.status).toBe('aborted');
+  });
+
+  it('surfaces provider errors as run errors', async () => {
+    const http = new MockHttp([]);
+    http.request = async () => jsonResponse({ error: { message: 'bad key' } }, 401);
+    const { context } = createContext();
+    const result = await runAgent({
+      provider: config,
+      apiKey: 'bad',
+      http,
+      systemPrompt: 'x',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      tools: [],
+      toolContext: context,
+    });
+    expect(result.status).toBe('error');
+    expect(result.finalText).toContain('Authentication failed');
+  });
+});
+
+describe('compaction and frame planning', () => {
+  it('keeps recent messages and strips old images', () => {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: [{ type: 'text', text: 'system' }] },
+      { role: 'user', content: [{ type: 'text', text: 'long request '.repeat(200) }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+      {
+        role: 'tool',
+        toolCallId: 'call',
+        toolName: 'inspect',
+        content: [
+          { type: 'text', text: 'tool payload '.repeat(200) },
+          { type: 'image', dataUrl: 'data:image/png;base64,AAAA', mimeType: 'image/png' },
+        ],
+      },
+      { role: 'user', content: [{ type: 'text', text: 'latest' }] },
+    ];
+    const result = compactMessages(messages, { maxTokens: 200, keepRecentMessages: 2, keepRecentImages: 0 });
+    expect(result.compacted).toBe(true);
+    expect(result.afterTokens).toBeLessThan(result.beforeTokens);
+    expect(result.removedImages).toBeGreaterThanOrEqual(1);
+    expect(estimateMessageTokens(result.messages)).toBeLessThan(result.beforeTokens);
+  });
+
+  it('plans uniform and scene-aware timestamps', () => {
+    expect(planFrameTimestamps({ startMs: 0, endMs: 9000, maxFrames: 3, strategy: 'uniform' })).toEqual([
+      1500, 4500, 7500,
+    ]);
+    const scenes = planFrameTimestamps({
+      startMs: 0,
+      endMs: 9000,
+      maxFrames: 3,
+      strategy: 'scene_changes',
+      sceneBoundariesMs: [3000, 6000],
+    });
+    expect(scenes).toHaveLength(3);
+    expect(scenes).toEqual([...scenes].sort((a, b) => a - b));
+  });
+});
+
+

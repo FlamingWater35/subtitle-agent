@@ -1,0 +1,268 @@
+﻿import { describe, expect, it, vi } from 'vitest';
+import type { HttpClientPort, HttpRequestInit, HttpResponseLike } from '@subtitle-agent/platform-ports';
+import { OpenAiCompatibleProvider } from './openai-compat.js';
+import { AnthropicProvider } from './anthropic.js';
+import { GeminiProvider } from './gemini.js';
+import { withRetry } from './retry.js';
+import { preflightProvider, createProviderConfig } from './registry.js';
+import { ProviderError, type ChatMessage } from './types.js';
+
+interface RecordedRequest {
+  url: string;
+  init: HttpRequestInit;
+}
+
+class MockHttp implements HttpClientPort {
+  readonly requests: RecordedRequest[] = [];
+  constructor(private readonly handler: (request: RecordedRequest, index: number) => HttpResponseLike | Promise<HttpResponseLike>) {}
+
+  async request(url: string, init: HttpRequestInit = {}): Promise<HttpResponseLike> {
+    const recorded = { url, init };
+    this.requests.push(recorded);
+    return this.handler(recorded, this.requests.length - 1);
+  }
+}
+
+function jsonResponse(data: unknown, status = 200, headers: Record<string, string> = {}): HttpResponseLike {
+  const text = JSON.stringify(data);
+  return {
+    status,
+    headers,
+    body: null,
+    text: async () => text,
+    json: async <T = unknown>() => data as T,
+  };
+}
+
+const openAiConfig = createProviderConfig('openai', {
+  name: 'Test OpenAI',
+  baseUrl: 'https://example.test/v1',
+  modelId: 'gpt-test',
+});
+
+const userMessage: ChatMessage = { role: 'user', content: [{ type: 'text', text: 'Hello' }] };
+
+describe('OpenAI-compatible adapter', () => {
+  it('sends tools, images, and provider headers; parses tool calls', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              content: 'Thinking',
+              tool_calls: [
+                { id: 'call_1', type: 'function', function: { name: 'query_subtitles', arguments: '{"limit":5}' } },
+              ],
+            },
+            finish_reason: 'tool_calls',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+      }),
+    );
+    const provider = new OpenAiCompatibleProvider(openAiConfig, http, 'secret');
+    const response = await provider.chat({
+      messages: [
+        userMessage,
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Look' },
+            { type: 'image', dataUrl: 'data:image/png;base64,abc', mimeType: 'image/png' },
+          ],
+        },
+      ],
+      tools: [
+        {
+          name: 'query_subtitles',
+          description: 'Query',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+    });
+    expect(http.requests[0]?.url).toBe('https://example.test/v1/chat/completions');
+    expect(http.requests[0]?.init.headers?.authorization).toBe('Bearer secret');
+    const body = JSON.parse(String(http.requests[0]?.init.body));
+    expect(body.model).toBe('gpt-test');
+    expect(body.tools[0].function.name).toBe('query_subtitles');
+    expect(JSON.stringify(body.messages)).toContain('image_url');
+    expect(response.toolCalls[0]).toMatchObject({ id: 'call_1', name: 'query_subtitles', arguments: { limit: 5 } });
+    expect(response.finishReason).toBe('tool_calls');
+    expect(response.usage.totalTokens).toBe(14);
+  });
+
+  it('converts tool messages with images into a follow-up user turn', async () => {
+    const http = new MockHttp(() => jsonResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }));
+    const provider = new OpenAiCompatibleProvider(openAiConfig, http, 'secret');
+    await provider.chat({
+      messages: [
+        userMessage,
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Checking' }],
+          toolCalls: [{ id: 'call_1', name: 'inspect_frame', arguments: { timestamp_ms: 1000 } }],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'call_1',
+          toolName: 'inspect_frame',
+          content: [
+            { type: 'text', text: 'Frame' },
+            { type: 'image', dataUrl: 'data:image/png;base64,abc', mimeType: 'image/png' },
+          ],
+        },
+      ],
+    });
+    const body = JSON.parse(String(http.requests[0]?.init.body));
+    expect(body.messages.some((message: { role: string }) => message.role === 'tool')).toBe(true);
+    expect(body.messages.at(-1).role).toBe('user');
+    expect(JSON.stringify(body.messages.at(-1))).toContain('image_url');
+  });
+
+  it('maps authentication failures without retrying', async () => {
+    const http = new MockHttp(() => jsonResponse({ error: { message: 'bad key' } }, 401));
+    const provider = new OpenAiCompatibleProvider(openAiConfig, http, 'bad');
+    await expect(provider.chat({ messages: [userMessage] })).rejects.toMatchObject({
+      name: 'ProviderError',
+      status: 401,
+      retryable: false,
+    });
+    expect(http.requests).toHaveLength(1);
+  });
+});
+
+describe('Anthropic adapter', () => {
+  it('builds Messages API blocks and parses tool_use', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        content: [
+          { type: 'text', text: 'I will look.' },
+          { type: 'tool_use', id: 'tu_1', name: 'query_subtitles', input: { limit: 2 } },
+        ],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 20, output_tokens: 8 },
+      }),
+    );
+    const config = createProviderConfig('anthropic', { baseUrl: 'https://api.anthropic.test', modelId: 'claude-test' });
+    const provider = new AnthropicProvider(config, http, 'key');
+    const response = await provider.chat({
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'System rules' }] },
+        userMessage,
+      ],
+      tools: [{ name: 'query_subtitles', description: 'Query', parameters: { type: 'object' } }],
+    });
+    expect(http.requests[0]?.url).toBe('https://api.anthropic.test/v1/messages');
+    expect(http.requests[0]?.init.headers?.['x-api-key']).toBe('key');
+    const body = JSON.parse(String(http.requests[0]?.init.body));
+    expect(body.system).toBe('System rules');
+    expect(body.tools[0].input_schema).toBeDefined();
+    expect(response.toolCalls[0]).toMatchObject({ id: 'tu_1', name: 'query_subtitles', arguments: { limit: 2 } });
+    expect(response.usage.totalTokens).toBe(28);
+  });
+
+  it('converts image data URLs into base64 source blocks', async () => {
+    const http = new MockHttp(() => jsonResponse({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }));
+    const config = createProviderConfig('anthropic', { baseUrl: 'https://api.anthropic.test' });
+    const provider = new AnthropicProvider(config, http, 'key');
+    await provider.chat({
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'image', dataUrl: 'data:image/jpeg;base64,QUJD', mimeType: 'image/jpeg' }],
+        },
+      ],
+    });
+    const body = JSON.parse(String(http.requests[0]?.init.body));
+    expect(body.messages[0].content[0].source).toEqual({ type: 'base64', media_type: 'image/jpeg', data: 'QUJD' });
+  });
+});
+
+describe('Gemini adapter', () => {
+  it('uses generateContent with function declarations and parses calls', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: 'Looking.' },
+                { functionCall: { name: 'query_subtitles', args: { limit: 3 }, id: 'g_1' } },
+              ],
+            },
+            finishReason: 'STOP',
+          },
+        ],
+        usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 10, totalTokenCount: 40 },
+      }),
+    );
+    const config = createProviderConfig('gemini', { baseUrl: 'https://gemini.test', modelId: 'gemini-test' });
+    const provider = new GeminiProvider(config, http, 'key');
+    const response = await provider.chat({
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'Rules' }] },
+        userMessage,
+      ],
+      tools: [{ name: 'query_subtitles', description: 'Query', parameters: { type: 'object' } }],
+    });
+    expect(http.requests[0]?.url).toContain('/v1beta/models/gemini-test:generateContent');
+    const body = JSON.parse(String(http.requests[0]?.init.body));
+    expect(body.systemInstruction.parts[0].text).toBe('Rules');
+    expect(body.tools[0].functionDeclarations[0].name).toBe('query_subtitles');
+    expect(response.toolCalls[0]).toMatchObject({ id: 'g_1', name: 'query_subtitles', arguments: { limit: 3 } });
+    expect(response.usage.totalTokens).toBe(40);
+  });
+});
+
+describe('retry policy', () => {
+  it('retries retryable errors with backoff and returns the result', async () => {
+    let attempt = 0;
+    const sleep = vi.fn(async () => undefined);
+    const result = await withRetry(
+      async () => {
+        attempt += 1;
+        if (attempt < 3) throw new ProviderError('temporary', { status: 503, retryable: true });
+        return 'ok';
+      },
+      { sleep, random: () => 0.5, attempts: 4 },
+    );
+    expect(result).toBe('ok');
+    expect(attempt).toBe(3);
+    expect(sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry auth errors or aborts', async () => {
+    let attempt = 0;
+    await expect(
+      withRetry(
+        async () => {
+          attempt += 1;
+          throw new ProviderError('auth', { status: 401, retryable: false });
+        },
+        { sleep: async () => undefined },
+      ),
+    ).rejects.toThrow('auth');
+    expect(attempt).toBe(1);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      withRetry(async () => 'never', { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('provider preflight', () => {
+  it('rejects text-only models and missing keys', () => {
+    const config = createProviderConfig('custom', {
+      capabilities: { vision: false, toolCalling: true, maxContextTokens: 32_000, maxImagesPerTurn: 0 },
+    });
+    expect(preflightProvider(config, true).ok).toBe(false);
+    expect(preflightProvider(config, true).reason).toContain('text-only');
+
+    const openai = createProviderConfig('openai', { baseUrl: 'https://example.test', modelId: 'x' });
+    expect(preflightProvider(openai, false).reason).toContain('API key');
+    expect(preflightProvider(openai, true).ok).toBe(true);
+  });
+});
+

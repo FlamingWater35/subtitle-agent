@@ -1,0 +1,18 @@
+{
+  "name": "@subtitle-agent/adapter-tauri",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tauri desktop implementations of the platform ports",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@subtitle-agent/core-domain": "0.1.0",
+    "@subtitle-agent/platform-ports": "0.1.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-http": "^2.10.0"
+  }
+}

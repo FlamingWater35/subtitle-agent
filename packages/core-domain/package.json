@@ -1,0 +1,12 @@
+{
+  "name": "@subtitle-agent/core-domain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure subtitle, glossary, undo and mode-capability domain logic",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts"
+}

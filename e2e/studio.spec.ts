@@ -1,0 +1,100 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('launcher and demo workspace', () => {
+  test('opens the demo project with an exact libass preview', async ({ page }) => {
+    await page.goto('/');
+    await expect(
+      page.getByRole('heading', { name: /subtitles that sit on the frame, not near it/i }),
+    ).toBeVisible();
+    await expect(page.getByText('No upload · No telemetry')).toBeVisible();
+
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await expect(page.locator('.workspace')).toBeVisible();
+    await expect(page.locator('.editor-toolbar__count')).toContainText('13 lines');
+    await expect(page.locator('.grid__row')).toHaveCount(13);
+    await expect(page.getByText('LIBASS', { exact: true })).toBeVisible();
+    await expect(page.locator('canvas.stage__jassub')).toHaveCount(1);
+    await expect(page.getByText('PLATFORM 3', { exact: false }).first()).toBeVisible();
+  });
+
+  test('edits a line, undoes it, and redoes it', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const row = page.locator('.grid__row', { hasText: 'Then why' });
+    await row.click();
+    const editor = page.getByRole('textbox', { name: /Text \/ override tags/ });
+    await expect(editor).toBeVisible();
+    await editor.fill('Then why does it sound like goodbye?');
+    await expect(row).toContainText('Then why does it sound like goodbye?');
+
+    await page.keyboard.press('Control+z');
+    await expect(row).toContainText('Then why does it feel like you are saying goodbye?');
+
+    await page.keyboard.press('Control+Shift+z');
+    await expect(row).toContainText('Then why does it sound like goodbye?');
+  });
+
+  test('opens export and settings dialogs from the workspace', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    await page.getByRole('button', { name: /^Export$/ }).click();
+    await expect(page.getByRole('heading', { name: 'Export subtitles' })).toBeVisible();
+    await expect(page.locator('.modal')).toContainText('UTF-8');
+    await page.getByRole('button', { name: /^Cancel$/ }).click();
+
+    await page.locator('.topbar .icon-btn[aria-label="Settings"]').click();
+    await expect(page.getByRole('heading', { name: 'Agent connection' })).toBeVisible();
+    await expect(page.locator('.modal').getByText('Google Gemini', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('.modal').getByRole('button', { name: /Test vision/i })).toBeVisible();
+  });
+
+  test('transport controls and keyboard shortcuts respond', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    await page.locator('body').click({ position: { x: 600, y: 40 } });
+    const play = page.getByRole('button', { name: 'Play', exact: true });
+    await play.click();
+    await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('#agent-prompt')).toBeFocused();
+    await page.keyboard.press('Escape');
+  });
+
+  test('imports a dropped ASS file through the launcher', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.dropzone')).toBeVisible();
+    const transfer = await page.evaluateHandle(() => {
+      const ass = [
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        'PlayResX: 1920',
+        'PlayResY: 1080',
+        '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,30,1',
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Dropped line',
+        '',
+      ].join('\n');
+      const data = new DataTransfer();
+      data.items.add(new File([ass], 'dropped.ass', { type: 'text/plain' }));
+      return data;
+    });
+    await page.locator('.dropzone').dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(page.locator('.workspace')).toBeVisible();
+    await expect(page.locator('.grid__row')).toHaveCount(1);
+    await expect(page.locator('.grid__row')).toContainText('Dropped line');
+  });
+});

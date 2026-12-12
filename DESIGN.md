@@ -1,0 +1,309 @@
+# DESIGN.md
+
+Subtitle Agent is a local-first subtitle studio: open a video, edit SRT or ASS with
+deterministic tools, preview the result exactly, and hand the repetitive parts to a
+vision-capable agent. It must feel like an editing bay, not a chat wrapper.
+
+This document records the architecture and the design decisions behind it. It is a
+living document: update it when a decision changes, and record why.
+
+## 1. Product principles
+
+1. **The timeline is the source of truth.** Every AI action still lands in a normal
+   subtitle document that a human can inspect, diff, undo, and export without the agent.
+2. **Local first.** Media, fonts, source novels, project files, and keys stay on the
+   machine. There is no account, cloud project, or telemetry. Network access happens
+   only when the user explicitly runs an agent turn.
+3. **Deterministic before generative.** Timing shifts, overlap repair, conversion,
+   cleanup, and export are local commands with zero token cost. The agent is for judgment,
+   not for arithmetic.
+4. **ASS is a first-class format.** Fansub typesetting depends on exact ASS semantics:
+   styles, layers, `\pos`, clipping, transforms, and font resolution. SRT is a
+   deliberately limited mode with a clear upgrade path.
+5. **No surprise edits.** Agent runs create checkpoints, destructive batches pause for
+   approval, and every changed line can be reviewed before/after.
+6. **Two hosts, one product.** Desktop and browser share the domain, agent, and UI.
+   Native capabilities sit behind narrow ports; no business logic lives in Rust or React.
+
+## 2. Architecture
+
+```
+┌──────────────────────────── apps/desktop-ui (React) ────────────────────────────┐
+│ Launcher · Workspace · Agent dock · Glossary · Export · Shortcuts               │
+│        │ PlatformPorts (context)           │ AgentRuntime facade                │
+│        ▼                                   ▼                                    │
+│ adapter-tauri / adapter-web        ai-orchestrator (pure TS)                     │
+│        │                                   │                                    │
+│        ▼                                   ▼                                    │
+│ Rust host / browser primitives      core-domain (pure TS)                       │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.1 Packages
+
+| Package | Responsibility | May depend on |
+| --- | --- | --- |
+| `core-domain` | Document AST, SRT/ASS parse/serialize, sanitize, SRT→ASS, diff/patch undo, glossary matching, mode capability filters, RAG chunking | nothing |
+| `platform-ports` | Interfaces for files, media, fonts, RAG, secrets, HTTP, dialogs | core types |
+| `ai-orchestrator` | Provider adapters, capability registry, Zod tool schemas, ReAct loop, context compaction, frame planning | ports, core |
+| `adapter-web` | File System Access / `<input>` fallback, Object URLs, canvas frame extraction, IndexedDB RAG, WebCrypto secrets | ports, core |
+| `adapter-tauri` | Invoke-based implementations of the same ports | ports, core, `@tauri-apps/api` |
+| `src-tauri` | Loopback media server, FFmpeg/FFprobe, font database, SQLite FTS5, keyring | — |
+| `apps/desktop-ui` | Presentation, stores, keyboard model, platform wiring | everything above |
+
+### 2.2 Key decisions
+
+**Hexagonal ports, single DI root.** `PlatformProvider` receives one `PlatformPorts`
+object and exposes it through React context. The UI never branches on `isTauri`. The only
+host-specific selection lives in `apps/desktop-ui/src/di/createPlatform.ts`.
+
+**Stateless Rust where possible.** The Rust host does not own subtitle state. It exposes
+media/font/rag/secret commands; the project document lives in the UI store and is saved
+by the filesystem adapter. This keeps a web migration honest and prevents two sources
+of truth.
+
+**JASSUB + loopback media server on desktop.** WebView2 and WebKitGTK cannot reliably
+demux MKV or range-seek `asset://` URLs. Rust binds `127.0.0.1:0`, serves byte ranges
+with a per-session token, remuxes incompatible containers with `-c:v copy`, and only
+transcodes as a last resort. JASSUB renders through libass/WASM/WebGL2, so Windows and
+Linux see the same typesetting. The player component uses a `SubtitleRenderer` port-like
+interface and falls back to a DOM overlay if JASSUB cannot initialize.
+
+**Browser adapter as the reference implementation.** The Vite app runs without Tauri,
+using File objects and Blob URLs. That path is what e2e tests drive. Desktop-specific
+behavior is tested in Rust and by mocked invoke tests.
+
+**Deterministic edit engine.** All mutations are `SubtitleOperation[]` applied to an
+immutable document. The dispatcher records inverse operations, coalesces rapid typing
+into one undo entry, and returns before/after pairs for the diff UI. No direct JSON
+mutation from components.
+
+**Agent tools are narrow and typed.** The model can query pages of subtitles, inspect
+frames/contact sheets, edit batches, shift timing, manage glossary entries and ASS
+styles. Each tool returns compact JSON or an image content block. Tools that require ASS
+are absent from the schema in SRT mode—not just rejected at runtime.
+
+**Token economics are a product feature.** Stage 0 (scene/VAD indexing) is local, contact
+sheets deduplicate nine frames into one image, queries paginate at 50 lines, glossary
+injection is batch-scoped, and long runs compact old tool payloads. The UI shows token
+and cost telemetry per run.
+
+## 3. Domain model
+
+The canonical types live in `packages/core-domain/src/subtitle/ast.ts`.
+
+- `SubtitleDocument` keeps `scriptInfo`, typed `AssStyle` records, `SubtitleEvent[]`,
+  and `preservedSections` for unknown ASS blocks. Event IDs are UUIDs, stable across
+  reordering and serialization.
+- Times are integer milliseconds. ASS centiseconds and SRT commas are handled at parse
+  and serialize boundaries only.
+- `rawText` is the lossless text payload: override tags in ASS, basic inline markup in
+  SRT. Structured editing helpers build valid tags; they do not regex-rewrite user text.
+- `category` and `lastModifiedBy` are editorial metadata, excluded from file output.
+- `sanitizer` repairs unclosed braces, invalid style references, inverted/overlapping
+  timing, raw newlines, and illegal SRT markup while returning a list of issues.
+- `SRT → ASS` maps PlayRes to the video, creates a proportionally scaled `Default` style,
+  translates `<i>/<b>/<u>` to ASS tags, and creates a checkpoint. It never claims to be
+  reversible.
+
+### Undo and checkpoints
+
+`EditHistory` stores `{ forward, inverse, label, at }` operation batches. Consecutive
+user edits with the same `mergeKey` inside 750 ms coalesce. Agent runs use one batch per
+tool call so a run can be reverted as a unit. `Checkpoint`s are full document/glossary
+snapshots at named boundaries (pre-conversion, pre-agent-run, manual), because snapshots
+are simpler and safer than replaying long histories.
+
+## 4. Agent pipeline
+
+### 4.1 Provider layer
+
+Adapters normalize three wire formats to one internal message/content-block model:
+
+- OpenAI-compatible (`/chat/completions`, tools, `image_url` data URLs) for OpenAI,
+  OpenRouter, LM Studio, vLLM, Ollama, and custom endpoints.
+- Anthropic Messages (`/v1/messages`, tool_use/tool_result blocks, base64 images).
+- Gemini `generateContent` (`functionCall/functionResponse`, inlineData images).
+
+The registry carries `vision`, `toolCalling`, `maxContextTokens`, and
+`maxImagesPerTurn`. A turn is blocked before any network call if vision is required and
+the selected model is not marked vision-capable. Custom endpoints get a "test vision &
+tools" probe (16×16 PNG + no-op tool).
+
+Retries: 429/5xx/network with exponential backoff and jitter, max 4, abort-aware.
+401/403 and content-filter refusals surface as actionable UI states, not crashes.
+
+### 4.2 Tool set
+
+All modes: `get_project_overview`, `inspect_video_range`, `inspect_frame`,
+`query_subtitles`, `batch_edit_subtitles`, `shift_timing`, `glossary_lookup`,
+`glossary_upsert`, `search_source_material` (only when sources exist), `create_checkpoint`.
+
+ASS only: `manage_ass_styles`, `apply_ass_typesetting`.
+
+The loop runs up to `maxStepsPerRun` (25 default). Tool results are compact; image results
+are returned as content blocks with metadata. Failed validation is returned to the model
+as a structured error for self-correction (3 attempts), and destructive batches pause
+for user approval.
+
+### 4.3 Visual funnel
+
+1. Local scene-change + silence analysis (free).
+2. Contact sheet: up to 9 frames, 426×240 tiles, stamped timestamps, one 1280×720 JPEG.
+3. High-res frame/crop with optional 10% coordinate grid and median color sample.
+4. Burn-in verification: FFmpeg + libass renders the live ASS over the frame; capped at
+   3 retries per sign.
+
+The demo/web adapter implements frame extraction with `<video>` + canvas; it cannot burn
+in ASS, so verification is labeled "preview approximation" in web mode.
+
+## 5. UI and interaction design
+
+### 5.1 Visual direction: "night-shift cue desk"
+
+The reference is a physical editing bay: graphite surfaces, film-strip perforations,
+china-marker yellow cue marks, and mono timecodes. It is dense, rectilinear, and calm.
+We deliberately avoid the SaaS-card look, gradient glow, and dashboard chrome.
+
+**Palette**
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--bg` | `#0B0D10` | App shell / void |
+| `--panel` | `#13161C` | Panels, dock |
+| `--raised` | `#1B1F27` | Inputs, selected cards |
+| `--line` | `#272C36` | Hairlines, dividers |
+| `--ink` | `#E8EAEE` | Primary text |
+| `--muted` | `#8D96A6` | Secondary text |
+| `--yellow` | `#FACC15` | Active cue, focus, primary action |
+| `--yellow-dim` | `#EAB308` | Hover |
+| `--ok` | `#22C55E` | Synced / verified |
+| `--warn` | `#F97316` | Overlap / timing warning |
+| `--danger` | `#EF4444` | Error / deletion diff |
+
+Yellow is a **cue**, not a theme: active line, playhead, primary action, agent-modified
+gutter. Large yellow fills are limited to one primary button per screen and the playhead.
+
+**Type**
+
+- UI: Inter variable, 13–14 px body, tight but generous line height; headings sentence
+  case with a slight negative tracking.
+- Data: JetBrains Mono variable for timecodes, tags, token counts, hex colors, and IDs.
+  Tabular numbers everywhere. No fake small caps or tracked-out eyebrow labels.
+- Scale: 11 / 12 / 13 / 15 / 20 / 28 px. The product title is the only 28 px moment.
+
+**Shape and depth**
+
+- 2–3 px radii, 1 px hairlines, almost no shadows. Depth comes from surface steps and
+  inset borders, not blur.
+- Film perforation motif appears only on the timeline strip and section headers, never as
+  decoration everywhere.
+- Status dots and left gutters encode state; icons are 16 px stroke icons.
+
+**Motion**
+
+- One 160 ms fade/slide on workspace entry; active line scrolls into view smoothly.
+- Playhead and waveform use direct frame updates, not React state at 60 Hz.
+- `prefers-reduced-motion` removes non-essential transitions. No looping decoration.
+
+### 5.2 Screens
+
+**Launcher.** A focused work surface over the void: a large drop zone with a film-strip
+edge, three explicit slots (video required, subtitle optional, source optional), format
+choice, and a compact recent-projects rail. The provider health pill is honest: green
+"Vision ready", yellow "Configure a vision model", red "Key rejected". A "Load studio
+demo" link opens a fully populated project for evaluation.
+
+**Workspace.** Four zones:
+
+```
+┌ command bar: file · format pill · quick actions · undo/redo · export · provider ┐
+├───────────────────────────────────────────────┬─────────────────────────────────┤
+│ video stage + JASSUB overlay + transport      │ agent dock                       │
+│ cue ruler / waveform / scene ticks            │  conversation + tool cards       │
+├───────────────────────────────────────────────┤  diff previews                   │
+│ subtitle grid (virtualized) │ inspector       │  prompt templates + composer     │
+└───────────────────────────────────────────────┴─────────────────────────────────┘
+```
+
+- Grid columns adapt to mode. SRT hides layer/style/margins/effect. Active row gets a
+  yellow cue tab and the video seeks on click. Agent-modified rows get a yellow gutter
+  and an inline "review" affordance.
+- Inspector edits the selected event's timing, style, and raw text, with a live tag
+  parser hint. In SRT it becomes an upgrade explainer card.
+- Agent dock streams steps as compact cards: thinking line, tool name + args summary,
+  thumbnails, result summary, and before/after diffs. Stop leaves partial edits with
+  "Keep" or "Roll back".
+- Quick actions are deterministic and never call a model: shift ±100 ms, resolve
+  overlaps, clear unused styles, convert, export.
+
+**Glossary.** Table with lock toggles, category filters, inline editing, and "used in
+current range" highlighting. Locked rows reject agent writes and explain why.
+
+**Source material.** Drop `.txt`, `.md`, `.epub`, `.pdf`; show chapter/chunk counts,
+index status, and a searchable result list with source excerpts.
+
+### 5.3 Keyboard model
+
+`Space` play/pause · `,`/`.` step frame · `J/K/L` shuttle · `Ctrl/Cmd+Z` undo ·
+`Ctrl/Cmd+Shift+Z` redo · `Ctrl/Cmd+K` focus agent · `Ctrl/Cmd+S` save ·
+`Ctrl/Cmd+E` export · `Enter` edit active line · `Esc` close overlay/diff ·
+`Alt+↑/↓` move selection.
+
+Shortcuts are ignored while typing in inputs. The full map is in
+`apps/desktop-ui/src/shortcuts/`.
+
+### 5.4 Accessibility
+
+Visible 2 px yellow focus ring, semantic buttons, labels on icon-only controls,
+`aria-live` for agent status and save state, contrast ≥ 4.5:1 for body text, and a
+non-color-only cue for warnings (icon + text). The grid is keyboard-navigable and
+announces the active line's timecodes.
+
+## 6. Failure handling
+
+| Failure | Behavior |
+| --- | --- |
+| 429/503/network | Backoff with jitter; status shows retry countdown; run resumes |
+| Bad key / refusal | Banner names the provider and next action; session stays alive |
+| Context overflow | Compact old tool outputs, shrink query page, retry once |
+| Invalid tool call / ASS | Zod + sanitizer errors returned to model; 3 attempts; then stop |
+| Mass deletion | Pause before commit when >20% or >25 lines deleted; explicit approve |
+| Runaway loop | Step cap + Stop; choose keep partial or roll back checkpoint |
+| Encoding weirdness | BOM/UTF-16/Shift-JIS/GBK/1252 detection; import report lists repairs |
+| Unsupported codec | Desktop remux/proxy; web shows a clear compatibility notice |
+| Missing font | Three-tier resolution; warning badge; bundled Noto fallback |
+
+## 7. Testing strategy
+
+- **Domain**: round-trip and malformed fixtures for ASS/SRT, conversion invariants,
+  sanitizer repairs, undo/redo/coalescing, glossary matching, mode filtering, chunking.
+- **Agent**: mocked fetch for each provider, tool schema validation, retry/abort,
+  compaction, frame-planning math, destructive-edit guard.
+- **Adapters**: pure helpers (encoding, range parsing, frame math) and jsdom/IndexedDB
+  integration for secrets/RAG.
+- **UI**: component tests for the editor invariants; Playwright e2e against the built
+  app for launcher → demo project → edit → convert → export, and agent demo run.
+- **Rust**: `cargo test` for range parser, font matching, RAG search; `cargo check` for
+  Tauri commands.
+
+## 8. Status and roadmap
+
+The current implementation is the **initial vertical slice**:
+
+- Complete domain core, 3 provider adapters, tool loop, browser adapter, Tauri host,
+  web UI, docs, unit tests, and Playwright demo flows.
+- JASSUB is the primary renderer: it attaches to real `<video>` elements and uses
+  canvas-only manual rendering for the deterministic demo stage. A typographic DOM
+  overlay is the fallback when WebGL/workers/WASM are unavailable.
+- The Rust host implements tokenized range streaming, system/embedded font resolution,
+  FFprobe metadata, frame/contact-sheet/waveform extraction, burn-in verification,
+  OS keyring secrets, and SQLite FTS5 source search. Automatic remux/proxy is reported
+  via `needsProxyRemux` but is still the next hardening step.
+- Web RAG uses IndexedDB + BM25-style scoring. Vector embeddings are optional; the
+  desktop host stores vectors and fuses with RRF when provided.
+- Not yet: full ASS vector drawing (`\p`) editing, karaoke timing UI, collaborative
+  editing, in-app installer signing, and a production CORS relay for web.
+
+Next phases follow the product plan: real-media validation on Windows/Linux, closed-loop
+typesetting, glossary autopilot, then the web adapter's ffmpeg.wasm pipeline.
