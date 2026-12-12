@@ -19,6 +19,7 @@ import {
   diffText,
   getModeCapabilities,
   serializeAss,
+  shapeToDrawing,
   srtInlineToAss,
 } from '@subtitle-agent/core-domain';
 import type {
@@ -649,6 +650,12 @@ const applyTypesettingSchema = z.object({
     })
     .optional(),
   fade: z.tuple([z.number().min(0).max(10_000), z.number().min(0).max(10_000)]).optional(),
+  blur: z.number().min(0).max(100).optional(),
+  border: z.number().min(0).max(50).optional(),
+  shadow: z.number().min(0).max(50).optional(),
+  scale: z.tuple([z.number().min(1).max(1000), z.number().min(1).max(1000)]).optional(),
+  opacity: z.number().min(0).max(100).optional(),
+  layer: z.number().int().min(0).max(100).optional(),
   raw_override_tags: z.string().max(2_000).optional(),
 });
 
@@ -660,7 +667,7 @@ function normalizeColor(value: string): string {
 const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingSchema>> = {
   name: 'apply_ass_typesetting',
   description:
-    'Apply structured ASS typesetting to one line: position, move, rotation, colors, fades, style. Builds valid override tags without string concatenation. ASS mode only.',
+    'Apply structured ASS typesetting to one line: position, move, rotation, colors, fades, blur, border, shadow, scale, opacity, layer, style. Builds valid override tags without string concatenation. ASS mode only.',
   mode: 'ass',
   schema: applyTypesettingSchema,
   async execute(input, ctx) {
@@ -679,8 +686,19 @@ const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingS
     if (input.colors?.primary) tags.push(`\\c${normalizeColor(input.colors.primary)}`);
     if (input.colors?.outline) tags.push(`\\3c${normalizeColor(input.colors.outline)}`);
     if (input.colors?.back) tags.push(`\\4c${normalizeColor(input.colors.back)}`);
+    if (input.blur !== undefined) tags.push(`\\blur${input.blur}`);
+    if (input.border !== undefined) tags.push(`\\bord${input.border}`);
+    if (input.shadow !== undefined) tags.push(`\\shad${input.shadow}`);
+    if (input.scale) tags.push(`\\fscx${input.scale[0]}\\fscy${input.scale[1]}`);
+    if (input.opacity !== undefined && input.opacity < 100) {
+      const alpha = Math.round(((100 - input.opacity) / 100) * 255)
+        .toString(16)
+        .padStart(2, '0')
+        .toUpperCase();
+      tags.push(`\\alpha&H${alpha}&`);
+    }
     if (input.raw_override_tags) tags.push(input.raw_override_tags.replace(/^\{+|\}+$/g, ''));
-    if (tags.length === 0 && !input.style) {
+    if (tags.length === 0 && !input.style && input.layer === undefined) {
       throw new Error('Provide at least one typesetting field.');
     }
     const prefix = tags.length > 0 ? `{${tags.join('')}}` : '';
@@ -689,6 +707,7 @@ const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingS
       lastModifiedBy: 'agent',
       category: event.category === 'dialogue' ? 'sign' : event.category,
       ...(input.style ? { style: input.style } : {}),
+      ...(input.layer !== undefined ? { layer: input.layer } : {}),
     };
     const result = await ctx.applyEdits(
       [{ type: 'update', id: event.id, patch }],
@@ -698,6 +717,91 @@ const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingS
     return {
       content: `Typeset line #${event.index + 1}. New text: ${patch.rawText?.slice(0, 400)}. Inspect the composited frame to verify placement.`,
       meta: { tags, lineId: event.id },
+    };
+  },
+};
+
+const shapeSchema = z
+  .object({
+    shape: z.enum(['rectangle', 'ellipse', 'line', 'polygon', 'arrow']),
+    bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+    points: z.array(z.tuple([z.number(), z.number()])).min(2).max(200).optional(),
+    start_ms: z.number().min(0).max(86_400_000),
+    end_ms: z.number().min(0).max(86_400_000),
+    style: z.string().max(80).optional(),
+    layer: z.number().int().min(0).max(100).optional(),
+    position: z.tuple([z.number(), z.number()]).optional(),
+    fill: z.string().max(30).optional(),
+    outline_color: z.string().max(30).optional(),
+    outline: z.number().min(0).max(50).optional(),
+    shadow: z.number().min(0).max(50).optional(),
+    blur: z.number().min(0).max(100).optional(),
+    opacity: z.number().min(0).max(100).optional(),
+    fade: z.tuple([z.number().min(0).max(10_000), z.number().min(0).max(10_000)]).optional(),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.end_ms <= input.start_ms) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'end_ms must be greater than start_ms.' });
+    }
+    if (['rectangle', 'ellipse', 'arrow'].includes(input.shape) && !input.bounds) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${input.shape} requires bounds.` });
+    }
+    if (['line', 'polygon'].includes(input.shape) && (!input.points || input.points.length < 2)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${input.shape} requires points.` });
+    }
+  });
+
+const drawShapeTool: AgentToolDefinition<z.infer<typeof shapeSchema>> = {
+  name: 'draw_ass_shape',
+  description:
+    'Draw a positioned ASS vector shape (rectangle, ellipse, line, polygon, arrow) as a new sign event. Set fill/outline colors, border, shadow, blur, opacity, fade, layer, and timing. ASS mode only.',
+  mode: 'ass',
+  schema: shapeSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    const drawing = shapeToDrawing({
+      kind: input.shape,
+      bounds: input.bounds,
+      points: input.points,
+    });
+    const style =
+      input.style && doc.styles[input.style]
+        ? input.style
+        : doc.styles.Sign
+          ? 'Sign'
+          : DEFAULT_STYLE_NAME;
+    const tags = ['\\an7', input.position ? `\\pos(${Math.round(input.position[0])},${Math.round(input.position[1])})` : '\\pos(0,0)', '\\p1'];
+    tags.push(`\\c${normalizeColor(input.fill ?? '#FFFFFF')}`);
+    tags.push(`\\3c${normalizeColor(input.outline_color ?? '#000000')}`);
+    if (input.outline !== undefined) tags.push(`\\bord${input.outline}`);
+    if (input.shadow !== undefined) tags.push(`\\shad${input.shadow}`);
+    if (input.blur !== undefined) tags.push(`\\blur${input.blur}`);
+    if (input.opacity !== undefined && input.opacity < 100) {
+      const alpha = Math.round(((100 - input.opacity) / 100) * 255)
+        .toString(16)
+        .padStart(2, '0')
+        .toUpperCase();
+      tags.push(`\\alpha&H${alpha}&`);
+    }
+    if (input.fade) tags.push(`\\fad(${Math.round(input.fade[0])},${Math.round(input.fade[1])})`);
+    const event = createEvent({
+      startMs: Math.round(input.start_ms),
+      endMs: Math.round(input.end_ms),
+      style,
+      layer: input.layer ?? 0,
+      category: 'sign',
+      rawText: `{${tags.join('')}}${drawing}{\\p0}`,
+      lastModifiedBy: 'agent',
+    });
+    const result = await ctx.applyEdits(
+      [{ type: 'insert', event }],
+      `Draw ${input.shape} sign`,
+    );
+    if (!result.applied) return { content: result.message, isError: true };
+    return {
+      content: `Added ${input.shape} sign at ${event.startMs}–${event.endMs} ms (line id ${event.id}). Inspect a frame to verify placement and contrast.`,
+      meta: { lineId: event.id, drawing },
     };
   },
 };
@@ -727,6 +831,7 @@ export const AGENT_TOOLS: AgentToolDefinition<any>[] = [
   searchSourceTool,
   manageAssStylesTool,
   applyTypesettingTool,
+  drawShapeTool,
   createCheckpointTool,
 ];
 

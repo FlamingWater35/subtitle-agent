@@ -1,7 +1,4 @@
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::{io::Read, path::Path};
 
 use serde::Serialize;
 
@@ -186,7 +183,7 @@ fn split_sections(text: &str) -> Vec<ExtractedSection> {
 }
 
 #[allow(dead_code)]
-pub fn extension_of(path: &PathBuf) -> String {
+pub fn extension_of(path: &Path) -> String {
     path.extension()
         .and_then(|value| value.to_str())
         .unwrap_or("")

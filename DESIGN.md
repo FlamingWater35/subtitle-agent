@@ -139,7 +139,11 @@ All modes: `get_project_overview`, `inspect_video_range`, `inspect_frame`,
 `query_subtitles`, `batch_edit_subtitles`, `shift_timing`, `glossary_lookup`,
 `glossary_upsert`, `search_source_material` (only when sources exist), `create_checkpoint`.
 
-ASS only: `manage_ass_styles`, `apply_ass_typesetting`.
+ASS only: `manage_ass_styles`, `apply_ass_typesetting`, `draw_ass_shape`.
+
+Font selection is constrained to real files: the picker lists installed system families
+and the generated Google Fonts catalog, downloads full TTFs on demand, registers them as
+embedded fonts, and passes the bytes to JASSUB. See [docs/FONTS.md](docs/FONTS.md).
 
 The loop runs up to `maxStepsPerRun` (25 default). Tool results are compact; image results
 are returned as content blocks with metadata. Failed validation is returned to the model

@@ -13,7 +13,7 @@ export interface SystemPromptInput {
 export function buildSystemPrompt(input: SystemPromptInput): string {
   const modeLine =
     input.mode === 'ass'
-      ? 'You are in ASS mode. Styles, layers, \\pos, \\move, clipping, and sign typesetting are available.'
+      ? 'You are in ASS mode. Styles, layers, \\pos, \\move, vector shapes, effects, and sign typesetting are available.'
       : 'You are in SRT mode. ASS-only tools are absent. Do not invent override tags; convert to ASS first if positioning is required.';
   const mediaLine = input.media
     ? `Video: ${input.media.fileName}, ${input.media.width}×${input.media.height}, ${input.media.fps.toFixed(3)} fps, ${Math.round(input.media.durationMs / 1000)}s. PlayRes ${input.media.width}×${input.media.height}.`
@@ -29,7 +29,7 @@ Operating rules:
 2. Never invent line ids. Ids come from query_subtitles and are stable.
 3. Times are integer milliseconds. Keep cues readable: avoid durations under 700 ms unless intentionally rapid.
 4. Preserve the author's voice. Fix grammar without flattening character voice. Match established glossary terms exactly.
-5. On-screen signs need typesetting: inspect the frame, place text with apply_ass_typesetting, then inspect_frame with render_subtitles=true to verify. Stop after 3 verification attempts.
+5. On-screen signs need typesetting: inspect the frame, place text with apply_ass_typesetting, add boxes/badges with draw_ass_shape when needed, then inspect_frame with render_subtitles=true to verify. Stop after 3 verification attempts.
 6. Use inspect_video_range with a contact sheet before requesting individual frames. One sheet is much cheaper than nine images.
 7. Edits are transactional. Keep batches purposeful and under ~30 lines. Use create_checkpoint before a large refactor.
 8. If a tool returns an error, correct the arguments and retry; do not loop more than three times on the same failure.
@@ -80,7 +80,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     requiresAss: true,
     build: () =>
       'Scan the video for on-screen text that is not subtitled: station signs, phones, posters, title cards. ' +
-      'For each sign, inspect the frame with the coordinate grid, create or reuse a Sign style, place the translation with apply_ass_typesetting, ' +
+      'For each sign, inspect the frame with the coordinate grid, create or reuse a Sign style, draw any backing shape with draw_ass_shape, place the translation with apply_ass_typesetting, ' +
       'then verify with render_subtitles=true. Skip signs smaller than readable size. Stop after 3 attempts per sign.',
   },
   {

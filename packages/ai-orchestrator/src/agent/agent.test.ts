@@ -1,4 +1,4 @@
-﻿import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HttpClientPort, HttpRequestInit, HttpResponseLike } from '@subtitle-agent/platform-ports';
 import { createDemoGlossary, createDemoSubtitleDocument } from '@subtitle-agent/core-domain';
 import { commitOperations } from '@subtitle-agent/core-domain';
@@ -173,9 +173,11 @@ describe('agent tool schemas', () => {
   it('filters ASS tools in SRT mode and omits source search when empty', () => {
     const srtTools = getToolsForMode('srt', false).map((tool) => tool.name);
     expect(srtTools).not.toContain('apply_ass_typesetting');
+    expect(srtTools).not.toContain('draw_ass_shape');
     expect(srtTools).not.toContain('search_source_material');
     expect(srtTools).toContain('batch_edit_subtitles');
     expect(getToolSchemas('ass', true).length).toBeGreaterThan(srtTools.length);
+    expect(getToolsForMode('ass', true).map((tool) => tool.name)).toContain('draw_ass_shape');
   });
 
   it('emits JSON schemas accepted by providers', () => {
@@ -183,6 +185,9 @@ describe('agent tool schemas', () => {
     expect(schema.parameters.type).toBe('object');
     expect(schema.parameters).not.toHaveProperty('$schema');
     expect(JSON.stringify(schema.parameters)).toContain('limit');
+    const drawing = toToolSchema(AGENT_TOOLS.find((tool) => tool.name === 'draw_ass_shape')!);
+    expect(drawing.parameters.type).toBe('object');
+    expect(JSON.stringify(drawing.parameters)).toContain('bounds');
   });
 });
 
@@ -245,6 +250,60 @@ describe('agent tools', () => {
     const text = getDocument().events[0]!.rawText;
     expect(text.startsWith('{\\pos(960,200)\\frz-4\\fad(150,150)\\c')).toBe(true);
     expect(text).toContain('}');
+  });
+
+  it('adds effects and layer overrides to an existing line', async () => {
+    const { context, edits, getDocument } = createContext();
+    const id = getDocument().events[0]!.id;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'apply_ass_typesetting')!;
+    const result = await tool.execute(
+      {
+        line_id: id,
+        blur: 3,
+        border: 4,
+        shadow: 2,
+        scale: [110, 90],
+        opacity: 60,
+        layer: 2,
+      },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    const text = getDocument().events[0]!.rawText;
+    expect(text).toContain('\\blur3');
+    expect(text).toContain('\\bord4');
+    expect(text).toContain('\\shad2');
+    expect(text).toContain('\\fscx110\\fscy90');
+    expect(text).toContain('\\alpha&H66&');
+    const update = edits.mock.calls[0]?.[0].find((edit) => edit.type === 'update');
+    expect(update?.type === 'update' ? update.patch.layer : undefined).toBe(2);
+  });
+
+  it('draws a new positioned ASS vector shape', async () => {
+    const { context, edits } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'draw_ass_shape')!;
+    const result = await tool.execute(
+      {
+        shape: 'rectangle',
+        bounds: [100, 120, 240, 80],
+        start_ms: 1000,
+        end_ms: 4000,
+        fill: '#FACC15',
+        outline: 2,
+        blur: 1,
+        layer: 4,
+      },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    const insert = edits.mock.calls[0]?.[0].find((edit) => edit.type === 'insert');
+    expect(insert?.type).toBe('insert');
+    if (insert?.type !== 'insert') return;
+    expect(insert.event.category).toBe('sign');
+    expect(insert.event.layer).toBe(4);
+    expect(insert.event.rawText).toContain('\\p1');
+    expect(insert.event.rawText).toContain('m 100 120 l 340 120 340 200 100 200 c');
+    expect(insert.event.rawText.endsWith('{\\p0}')).toBe(true);
   });
 
   it('returns a contact sheet image', async () => {
@@ -396,5 +455,3 @@ describe('compaction and frame planning', () => {
     expect(scenes).toEqual([...scenes].sort((a, b) => a - b));
   });
 });
-
-

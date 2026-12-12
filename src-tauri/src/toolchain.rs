@@ -124,6 +124,7 @@ fn exe_name(name: &str) -> String {
     }
 }
 
+#[allow(clippy::needless_bool)] // cfg(unix/not-unix) branches intentionally return a bool.
 fn executable(path: &Path) -> bool {
     if !path.is_file() {
         return false;

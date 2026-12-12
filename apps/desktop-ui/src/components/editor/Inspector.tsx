@@ -21,6 +21,7 @@ import { useUiStore } from '../../stores/uiStore.js';
 import { formatDuration } from '../../lib/format.js';
 import { stripPreviewText } from '../../lib/preview.js';
 import { AssTools } from './AssTools.js';
+import { FontPicker } from './FontPicker.js';
 
 function TimeField({
   label,
@@ -310,13 +311,7 @@ function StyleInspector({ event }: { event: SubtitleEvent }) {
 
       <div className="style-grid">
         <div className="field field--wide">
-          <label htmlFor="style-font">Font family</label>
-          <input
-            id="style-font"
-            className="input"
-            value={style.fontName}
-            onChange={(change) => patch({ fontName: change.target.value })}
-          />
+          <FontPicker value={style.fontName} onChange={(fontName) => patch({ fontName })} />
         </div>
         <div className="field">
           <label htmlFor="style-size">Size</label>

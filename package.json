@@ -25,6 +25,7 @@
     "ffmpeg:ensure": "node scripts/fetch-ffmpeg.mjs --ensure",
     "ffmpeg:sources": "node scripts/fetch-ffmpeg.mjs --check-sources",
     "ffmpeg:manifest": "node scripts/make-ffmpeg-manifest.mjs",
+    "fonts:sync": "node scripts/sync-google-fonts.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",

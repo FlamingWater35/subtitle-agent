@@ -2103,6 +2103,130 @@ button.chip:hover:not(:disabled) {
   gap: 8px;
 }
 
+.font-picker {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.font-picker > label {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #5a6375;
+}
+
+.font-picker__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.font-picker__control > svg:first-child {
+  position: absolute;
+  left: 8px;
+  color: #667084;
+  pointer-events: none;
+}
+
+.font-picker__input {
+  padding-left: 26px;
+  padding-right: 26px;
+}
+
+.font-picker__spin {
+  position: absolute;
+  right: 8px;
+  color: var(--cue);
+  animation: spin 0.9s linear infinite;
+}
+
+.font-picker__menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 286px;
+  overflow-y: auto;
+  border: 1px solid #333b4a;
+  border-radius: 7px;
+  background: #151920;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5);
+}
+
+.font-picker__menu--portal {
+  position: fixed;
+  right: auto;
+}
+
+.font-picker__option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-bottom: 1px solid #222833;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.font-picker__option:hover,
+.font-picker__option[aria-selected="true"] {
+  background: #1d222b;
+}
+
+.font-picker__option-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.font-picker__option-main strong {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 520;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-picker__option-main small {
+  color: #687286;
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+.font-picker__empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 9px;
+  color: #6d778a;
+  font-size: 10px;
+}
+
+.font-picker__footer {
+  padding: 7px 9px;
+  color: #5f697a;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+}
+
+.font-picker__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--warn);
+  font-size: 9px;
+  line-height: 1.35;
+}
+
 .style-grid .field--wide {
   grid-column: span 2;
 }

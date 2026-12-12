@@ -71,10 +71,11 @@ export class WebFontRegistry implements FontRegistryPort {
   async registerEmbedded(fonts: Array<{ name: string; bytes: Uint8Array }>): Promise<FontAsset[]> {
     const assets = fonts.map((font) => {
       const family = font.name.replace(/\.(ttf|otf|woff2?)$/i, '');
+      const mime = /\.woff2$/i.test(font.name) ? 'font/woff2' : /\.woff$/i.test(font.name) ? 'font/woff' : 'font/ttf';
       return {
         family,
         style: 'Regular',
-        url: bytesToDataUrl(font.bytes, 'font/ttf'),
+        url: bytesToDataUrl(font.bytes, mime),
         source: 'embedded' as const,
       };
     });

@@ -58,6 +58,7 @@ subtitle canvas, timeline, diff review, glossary, export, and shortcuts all work
 | `npm run ffmpeg:ensure` | Fetch FFmpeg/FFprobe sidecars for this target |
 | `npm run ffmpeg:sources` | HEAD-check every supported platform's FFmpeg archive |
 | `npm run ffmpeg:manifest -- --version=… --base-url=…` | Hash sidecars into an update manifest |
+| `npm run fonts:sync` | Regenerate the committed Google Fonts catalog |
 | `npm run tauri:build` | MSI/NSIS, AppImage/deb, or macOS bundle |
 | `cargo check --manifest-path src-tauri/Cargo.toml` | Rust host compile check |
 
@@ -180,8 +181,9 @@ This is the initial vertical slice, and it is deliberately honest about its edge
 - Added after the first cut: bundled FFmpeg sidecars for Windows/Linux/macOS, managed
   media-engine updates with hash pinning, automatic remux/proxy playback, draggable
   `\pos` handles, structured karaoke timing, vector drawing inspection/scaling with
-  draggable path points, and a deterministic desktop startup path with a writable
-  WebView2 data directory.
+  draggable path points, agent-drawn ASS shapes and effect tags, a system + Google Fonts
+  picker backed by full TTFs, a lazy browser `ffmpeg.wasm` remuxer, and a deterministic
+  desktop startup path with a writable WebView2 data directory.
 - Still open: automatic silencedetect-based timing suggestions and signed installers
   (a certificate is required).
 

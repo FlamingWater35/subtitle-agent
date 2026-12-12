@@ -8,6 +8,7 @@ import {
   Wand2,
   Zap,
 } from 'lucide-react';
+import { getToolsForMode } from '@subtitle-agent/ai-orchestrator';
 import { useProjectStore } from '../../stores/projectStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
 
@@ -20,6 +21,7 @@ export function QuickBar() {
   const convertToAss = useProjectStore((state) => state.convertToAss);
   const addLine = useProjectStore((state) => state.addLine);
   const createCheckpoint = useProjectStore((state) => state.createCheckpoint);
+  const sources = useProjectStore((state) => state.sources);
   const touched = useProjectStore((state) => state.touched);
   const setInspectorTab = useUiStore((state) => state.setInspectorTab);
   const openDialog = useUiStore((state) => state.openDialog);
@@ -28,6 +30,7 @@ export function QuickBar() {
 
   const changeCount = Object.keys(touched).length;
   const hasSelection = selectedIds.length > 0;
+  const toolCount = getToolsForMode(document.format, sources.length > 0).length;
 
   return (
     <div className="quickbar">
@@ -102,13 +105,13 @@ export function QuickBar() {
               title: 'Agent tools are mode-aware',
               message:
                 document.format === 'ass'
-                  ? 'ASS mode exposes 12 tools, including sign typesetting.'
+                  ? `ASS mode exposes ${toolCount} tools, including shapes and sign typesetting.`
                   : 'SRT mode hides typesetting tools until you convert.',
               tone: 'info',
             });
           }}
         >
-          <Sparkles /> 12 tools
+          <Sparkles /> {toolCount} tools
         </button>
       </div>
       <span className="quickbar__spacer" />

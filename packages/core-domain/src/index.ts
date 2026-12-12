@@ -5,6 +5,7 @@ export * from './subtitle/converter.js';
 export * from './subtitle/sanitizer.js';
 export * from './subtitle/commands.js';
 export * from './subtitle/ass-edit.js';
+export * from './subtitle/shapes.js';
 export * from './glossary/model.js';
 export * from './glossary/matcher.js';
 export * from './mode-capabilities.js';

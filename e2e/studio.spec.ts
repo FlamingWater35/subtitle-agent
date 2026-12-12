@@ -90,6 +90,44 @@ test.describe('launcher and demo workspace', () => {
     await expect(editor).toHaveValue(/\\pos\(/);
   });
 
+  test('scrubbing holds a stable draft until release', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const scrub = page.getByRole('slider', { name: 'Playhead' });
+    const box = await scrub.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.65, box.y + box.height / 2, { steps: 8 });
+    await page.waitForTimeout(250);
+    const during = Number(await scrub.getAttribute('aria-valuenow'));
+    expect(during).toBeGreaterThan(20_000);
+
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const after = Number(await scrub.getAttribute('aria-valuenow'));
+    expect(Math.abs(after - during)).toBeLessThan(800);
+  });
+
+  test('offers installed and downloadable Google fonts in the style picker', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+    await page.locator('.grid__row', { hasText: 'PLATFORM 3' }).click();
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
+
+    const picker = page.locator('#style-font');
+    await picker.scrollIntoViewIfNeeded();
+    await picker.fill('Roboto');
+    await expect(page.locator('.font-picker__option', { hasText: 'Roboto' }).first()).toBeVisible();
+    await expect(page.locator('.font-picker__menu')).toContainText('Google Fonts');
+    await expect(page.locator('.font-picker__footer')).toContainText('downloadable Google families');
+    await page.keyboard.press('Escape');
+  });
+
   test('imports a dropped ASS file through the launcher', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('.dropzone')).toBeVisible();

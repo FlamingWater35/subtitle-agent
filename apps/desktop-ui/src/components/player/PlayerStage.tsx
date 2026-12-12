@@ -58,7 +58,9 @@ export function PlayerStage() {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
-  const [dragging, setDragging] = useState(false);
+  const [dragMs, setDragMs] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const dragMsRef = useRef<number | null>(null);
   const [jassubStatus, setJassubStatus] = useState<JassubStatus>('loading');
   const [videoReady, setVideoReady] = useState(false);
   const synthetic = !playbackUrl;
@@ -139,17 +141,16 @@ export function PlayerStage() {
   const fps = media?.fps || 24;
   const frameMs = 1000 / fps;
 
-  const seekFromPointer = (clientX: number) => {
-    const element = stageRef.current;
-    if (!element) return;
+  const timeFromPointer = (clientX: number, element: HTMLElement): number | null => {
     const rect = element.getBoundingClientRect();
     const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    seek(fraction * durationMs);
+    return fraction * durationMs;
   };
 
   const resolution = media ? `${media.width} × ${media.height}` : '1920 × 1080';
   const fpsLabel = media?.fps ? media.fps.toFixed(3) : '23.976';
-  const progress = durationMs > 0 ? Math.min(100, (currentMs / durationMs) * 100) : 0;
+  const displayMs = dragMs ?? currentMs;
+  const progress = durationMs > 0 ? Math.min(100, (displayMs / durationMs) * 100) : 0;
 
   const ticks = useMemo(() => [0, 0.25, 0.5, 0.75, 1], []);
 
@@ -236,7 +237,7 @@ export function PlayerStage() {
               <SkipForward />
             </button>
             <span className="transport__time mono">
-              {formatDuration(currentMs)} <span>/ {formatDuration(durationMs)}</span>
+              {formatDuration(displayMs)} <span>/ {formatDuration(durationMs)}</span>
             </span>
             <span className="transport__spacer" />
             <button
@@ -285,20 +286,37 @@ export function PlayerStage() {
             aria-label="Playhead"
             aria-valuemin={0}
             aria-valuemax={durationMs}
-            aria-valuenow={Math.round(currentMs)}
-            aria-valuetext={formatDuration(currentMs)}
+            aria-valuenow={Math.round(displayMs)}
+            aria-valuetext={formatDuration(displayMs)}
             tabIndex={0}
             onPointerDown={(event) => {
-              setDragging(true);
+              draggingRef.current = true;
               event.currentTarget.setPointerCapture(event.pointerId);
-              seekFromPointer(event.clientX);
+              const next = timeFromPointer(event.clientX, event.currentTarget);
+              dragMsRef.current = next;
+              setDragMs(next);
             }}
             onPointerMove={(event) => {
-              if (dragging) seekFromPointer(event.clientX);
+              if (!draggingRef.current) return;
+              const next = timeFromPointer(event.clientX, event.currentTarget);
+              if (next === null) return;
+              dragMsRef.current = next;
+              setDragMs(next);
             }}
             onPointerUp={(event) => {
-              setDragging(false);
+              const next = dragMsRef.current;
+              draggingRef.current = false;
+              dragMsRef.current = null;
+              setDragMs(null);
               event.currentTarget.releasePointerCapture(event.pointerId);
+              if (next !== null) seek(next);
+            }}
+            onPointerCancel={() => {
+              const next = dragMsRef.current;
+              draggingRef.current = false;
+              dragMsRef.current = null;
+              setDragMs(null);
+              if (next !== null) seek(next);
             }}
             onKeyDown={(event) => {
               if (event.key === 'ArrowLeft') seek(currentMs - frameMs);

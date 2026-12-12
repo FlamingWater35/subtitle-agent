@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import JASSUB from 'jassub';
 import workerUrl from 'jassub/dist/worker/worker.js?worker&url';
 import wasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url';
@@ -6,6 +6,8 @@ import modernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url';
 import wasmWorkerUrl from 'jassub/dist/wasm/jassub-worker.js?url';
 import modernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url';
 import { serializeAss, type SubtitleDocument } from '@subtitle-agent/core-domain';
+import { usePlatform } from '../../di/PlatformContext.js';
+import { useFontStore } from '../../stores/fontStore.js';
 
 export type JassubStatus = 'loading' | 'ready' | 'fallback';
 
@@ -35,17 +37,33 @@ export function JassubPreview({
   onStatus,
 }: JassubPreviewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const platform = usePlatform();
+  const ensureFont = useFontStore((state) => state.ensure);
+  const loadedFonts = useFontStore((state) => state.fonts);
   const instanceRef = useRef<JASSUB | null>(null);
   const currentMsRef = useRef(currentMs);
   currentMsRef.current = currentMs;
   const [failed, setFailed] = useState(false);
   const [renderDoc, setRenderDoc] = useState(document);
+  const fontAssets = useMemo(() => Object.values(loadedFonts), [loadedFonts]);
+  const fontBytes = useMemo(() => fontAssets.map((font) => font.bytes), [fontAssets]);
+  const availableFonts = useMemo(
+    () => Object.fromEntries(fontAssets.map((font) => [font.family, font.bytes])),
+    [fontAssets],
+  );
 
   useEffect(() => {
     if (renderDoc === document) return;
     const timer = window.setTimeout(() => setRenderDoc(document), 180);
     return () => window.clearTimeout(timer);
   }, [document, renderDoc]);
+
+  useEffect(() => {
+    const families = new Set(Object.values(renderDoc.styles).map((style) => style.fontName));
+    for (const family of families) {
+      void ensureFont(family, platform).catch(() => undefined);
+    }
+  }, [ensureFont, platform, renderDoc]);
 
   useEffect(() => {
     if (!synthetic) return;
@@ -73,6 +91,8 @@ export function JassubPreview({
         modernWasmUrl,
         wasmWorkerUrl,
         modernWasmWorkerUrl,
+        fonts: fontBytes,
+        availableFonts,
         debug: false,
       });
       instanceRef.current = instance;
@@ -110,7 +130,7 @@ export function JassubPreview({
       canvas.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [synthetic, renderDoc]);
+  }, [availableFonts, fontBytes, synthetic, renderDoc]);
 
   useEffect(() => {
     if (!synthetic || failed) return;
@@ -144,6 +164,8 @@ export function JassubPreview({
         modernWasmUrl,
         wasmWorkerUrl,
         modernWasmWorkerUrl,
+        fonts: fontBytes,
+        availableFonts,
       });
       instanceRef.current = instance;
       void instance.ready
@@ -165,7 +187,7 @@ export function JassubPreview({
       instanceRef.current = null;
       void instance?.destroy().catch(() => undefined);
     };
-  }, [onStatus, renderDoc, synthetic, videoReady, videoRef]);
+  }, [availableFonts, fontBytes, onStatus, renderDoc, synthetic, videoReady, videoRef]);
 
   useEffect(() => {
     if (!synthetic || failed || !playing) return;

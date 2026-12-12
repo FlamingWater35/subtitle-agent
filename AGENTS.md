@@ -51,6 +51,7 @@ npm run tauri:dev        # desktop app (requires Rust + Tauri prerequisites)
 npm run tauri:build      # MSI/NSIS, AppImage/deb, or macOS bundle
 npm run ffmpeg:ensure    # fetch gitignored FFmpeg/FFprobe sidecars for this target
 npm run ffmpeg:manifest -- --version=9.1 --base-url=…  # release manifest
+npm run fonts:sync       # regenerate apps/desktop-ui/src/data/google-fonts.json
 ```
 
 A change is done only when `npm run check` passes and any new user-visible path has

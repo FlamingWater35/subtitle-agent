@@ -57,3 +57,19 @@ npm run tauri:build
 Tauri stages the sidecars next to the executable. Confirm that `ffmpeg` and
 `ffprobe` are present in the bundle and that Settings → Media engine reports
 `bundled` (or `managed` after an update).
+
+## VS Code shows stale Rust errors
+
+`rust-analyzer` sometimes reports `cannot find function command` on
+`#[tauri::command]`, or `cannot find module logging`, even though the crate
+compiles. Those are analyzer/model-build errors, not Cargo errors:
+
+```bash
+npm run check:rust
+cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+The repository commits `.vscode/settings.json` with
+`rust-analyzer.linkedProjects = ["src-tauri/Cargo.toml"]`. If diagnostics still
+point at lines that do not match the file, run **Rust Analyzer: Restart Server**
+from the command palette (or reload the window). Cargo is the source of truth.

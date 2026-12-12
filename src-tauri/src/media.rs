@@ -592,7 +592,7 @@ pub fn create_contact_sheet(
     let work = state.data_dir.join("cache");
     let count = request.max_frames.clamp(4, 12) as usize;
     let columns = request.columns.unwrap_or(3).clamp(2, 4) as usize;
-    let rows = (count + columns - 1) / columns;
+    let rows = count.div_ceil(columns);
     let timestamps = choose_timestamps(&request, count);
     let frame_request = FrameRequest {
         r#ref: request.r#ref.clone(),
