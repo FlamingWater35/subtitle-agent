@@ -12,6 +12,12 @@ import type {
 import type { MediaMetadata } from '@subtitle-agent/core-domain';
 import { newId } from '@subtitle-agent/core-domain';
 import { guessMime, type WebFileRegistry } from './filesystem.js';
+import {
+  isLikelyWebPlayable,
+  WebRemuxer,
+  WebRemuxError,
+  type WebRemuxOptions,
+} from './remux.js';
 
 const DEFAULT_FRAME_WIDTH = 1280;
 const CONTACT_TILE_WIDTH = 426;
@@ -48,7 +54,9 @@ async function loadVideo(url: string): Promise<HTMLVideoElement> {
   video.playsInline = true;
   video.src = url;
   video.load();
-  await waitForEvent(video, 'loadedmetadata');
+  // loadedmetadata only proves the container parser accepted the file. loadeddata
+  // also proves the video codec produced a frame; that is the real playback test.
+  await waitForEvent(video, 'loadeddata', 30_000);
   return video;
 }
 
@@ -152,38 +160,106 @@ function formatTimestamp(ms: number): string {
   return `${String(hours).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
+export interface WebMediaEngineOptions {
+  remuxer?: WebRemuxer;
+  remux?: WebRemuxOptions;
+}
+
 export class WebMediaEngine implements MediaEnginePort {
-  constructor(private readonly registry: WebFileRegistry) {}
+  private readonly remuxer: WebRemuxer;
+  private readonly prepared = new Map<string, Promise<File>>();
+  private readonly nativePlayable = new Map<string, boolean>();
+
+  constructor(
+    private readonly registry: WebFileRegistry,
+    options: WebMediaEngineOptions = {},
+  ) {
+    this.remuxer = options.remuxer ?? new WebRemuxer(options.remux);
+  }
 
   private fileOf(file: FileRef): File {
     return this.registry.get(file.ref);
   }
 
-  async probe(file: FileRef): Promise<MediaMetadata> {
-    const objectUrl = URL.createObjectURL(this.fileOf(file));
+  /**
+   * WebViews cannot demux MKV/AVI and some MP4 codecs. Do not copy the whole file
+   * into memory until a container is actually known to need ffmpeg.wasm.
+   */
+  private async preparedFile(file: FileRef, forceTranscode = false): Promise<File> {
+    const cached = this.prepared.get(file.ref);
+    if (cached && !forceTranscode) return cached;
+    const cacheKey = forceTranscode ? `${file.ref}:transcode` : file.ref;
+    const pending = this.remuxer.remux(this.fileOf(file), cacheKey, { forceTranscode });
+    this.prepared.set(file.ref, pending);
     try {
-      const video = await loadVideo(objectUrl);
+      return await pending;
+    } catch (error) {
+      this.prepared.delete(file.ref);
+      throw error;
+    }
+  }
+
+  private async effectiveFile(file: FileRef): Promise<File> {
+    const cached = this.prepared.get(file.ref);
+    if (cached) return cached;
+    if (this.nativePlayable.get(file.ref) === true) return this.fileOf(file);
+    if (isLikelyWebPlayable(file.name, file.mimeType)) return this.fileOf(file);
+    return this.preparedFile(file);
+  }
+
+  async probe(file: FileRef): Promise<MediaMetadata> {
+    let media = this.fileOf(file);
+    let objectUrl = URL.createObjectURL(media);
+    let video: HTMLVideoElement;
+    let remuxed = false;
+    try {
+      try {
+        video = await loadVideo(objectUrl);
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        media = await this.preparedFile(file);
+        remuxed = true;
+        objectUrl = URL.createObjectURL(media);
+        try {
+          video = await loadVideo(objectUrl);
+        } catch (copyError) {
+          URL.revokeObjectURL(objectUrl);
+          media = await this.preparedFile(file, true);
+          objectUrl = URL.createObjectURL(media);
+          try {
+            video = await loadVideo(objectUrl);
+          } catch (fallbackError) {
+            if (fallbackError instanceof WebRemuxError) throw fallbackError;
+            throw new Error(
+              `The browser could not decode ${file.name}, and ffmpeg.wasm could not prepare it.`,
+              { cause: fallbackError ?? copyError },
+            );
+          }
+        }
+      }
       const durationMs = Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0;
       const metadata: MediaMetadata = {
         sourceUri: file.ref,
         playbackUrl: this.createUrlForProbe(file),
         fileName: file.name,
-        container: file.name.split('.').pop()?.toLowerCase() ?? 'unknown',
-        videoCodec: video.canPlayType(file.mimeType) ? 'browser-supported' : 'unknown',
-        audioCodec: 'browser-dependent',
+        container: remuxed ? 'mp4' : (file.name.split('.').pop()?.toLowerCase() ?? 'unknown'),
+        videoCodec: remuxed ? 'h264' : video.canPlayType(file.mimeType) ? 'browser-supported' : 'unknown',
+        audioCodec: remuxed ? 'aac' : 'browser-dependent',
         width: video.videoWidth || 1920,
         height: video.videoHeight || 1080,
         fps: 0,
         durationMs,
-        needsProxyRemux: false,
+        needsProxyRemux: remuxed,
         embeddedFontNames: [],
         sceneBoundariesMs: [],
       };
+      this.nativePlayable.set(file.ref, !remuxed);
       video.src = '';
       return metadata;
     } catch (error) {
+      if (error instanceof WebRemuxError) throw error;
       throw new Error(
-        `The browser cannot open ${file.name}. MKV and some codecs need the desktop app.`,
+        `The browser cannot open ${file.name}. Try a shorter clip or the desktop app.`,
         { cause: error },
       );
     } finally {
@@ -197,18 +273,30 @@ export class WebMediaEngine implements MediaEnginePort {
   }
 
   async createPlaybackSource(file: FileRef): Promise<PlaybackSource> {
-    const url = URL.createObjectURL(this.fileOf(file));
+    if (this.nativePlayable.get(file.ref) === true) {
+      const original = this.fileOf(file);
+      const nativeUrl = URL.createObjectURL(original);
+      return {
+        url: nativeUrl,
+        tokenized: false,
+        mimeType: original.type || guessMime(file.name),
+        release: async () => URL.revokeObjectURL(nativeUrl),
+      };
+    }
+    const media = await this.effectiveFile(file);
+    const url = URL.createObjectURL(media);
     return {
       url,
       tokenized: false,
-      mimeType: file.mimeType || guessMime(file.name),
+      mimeType: media.type || guessMime(file.name),
       release: async () => URL.revokeObjectURL(url),
     };
   }
 
   async extractFrames(request: FrameExtractionRequest): Promise<FrameImage[]> {
     if (request.timestampsMs.length === 0) return [];
-    const objectUrl = URL.createObjectURL(this.fileOf(request.file));
+    const media = await this.effectiveFile(request.file);
+    const objectUrl = URL.createObjectURL(media);
     let video: HTMLVideoElement | null = null;
     try {
       video = await loadVideo(objectUrl);
@@ -302,7 +390,8 @@ export class WebMediaEngine implements MediaEnginePort {
   }
 
   async analyzeScenes(file: FileRef, onProgress?: (fraction: number) => void): Promise<SceneAnalysis> {
-    const objectUrl = URL.createObjectURL(this.fileOf(file));
+    const media = await this.effectiveFile(file);
+    const objectUrl = URL.createObjectURL(media);
     try {
       const video = await loadVideo(objectUrl);
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
@@ -344,7 +433,7 @@ export class WebMediaEngine implements MediaEnginePort {
   }
 
   async extractWaveform(file: FileRef, samplesPerSecond = 12): Promise<number[]> {
-    const buffer = await this.fileOf(file).arrayBuffer();
+    const buffer = await (await this.effectiveFile(file)).arrayBuffer();
     const AudioContextClass =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

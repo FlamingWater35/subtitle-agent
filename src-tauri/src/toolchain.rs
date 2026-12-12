@@ -250,10 +250,15 @@ fn run_version(program: &Path) -> Option<String> {
 }
 
 fn short_version(value: &str) -> String {
-    let numeric = value
+    let token = value
         .split_whitespace()
-        .find(|token| token.chars().next().is_some_and(|first| first.is_ascii_digit()))
+        .skip_while(|part| *part != "version")
+        .nth(1)
         .unwrap_or(value);
+    let numeric = token
+        .find(|character: char| character.is_ascii_digit())
+        .map(|index| &token[index..])
+        .unwrap_or(token);
     numeric
         .split(['-', '+'])
         .next()
@@ -545,6 +550,11 @@ mod tests {
             short_version("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026"),
             "9.1"
         );
+        assert_eq!(
+            short_version("ffmpeg version n9.1-34-g0cad0744d7 Copyright (c) 2000-2026"),
+            "9.1"
+        );
+        assert_eq!(short_version("ffmpeg version N-129876-gaf226e2171"), "129876");
         assert_eq!(short_version("9.1-test"), "9.1");
         assert_eq!(short_version("7.0.2"), "7.0.2");
     }

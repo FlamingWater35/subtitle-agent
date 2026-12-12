@@ -18,6 +18,8 @@ jobs:
             artifact: linux
           - os: macos-14
             artifact: macos-arm64
+          - os: macos-13
+            artifact: macos-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +38,9 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
 
       - run: npm ci
+
+      - name: Verify FFmpeg source archives
+        run: npm run ffmpeg:sources
 
       - name: Fetch bundled FFmpeg sidecars
         run: npm run ffmpeg:ensure

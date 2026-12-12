@@ -310,7 +310,7 @@ pass**:
   this fixes silent `Access is denied` startup exits on locked-down profiles.
 - Web RAG uses IndexedDB + BM25-style scoring. Vector embeddings are optional; the
   desktop host stores vectors and fuses with RRF when provided.
-- Not yet: collaborative editing, signed installers,
-  a production CORS relay for web, and a browser `ffmpeg.wasm` fallback. The browser
-  adapter already covers frames, contact sheets, waveforms, and scene cuts via
-  `<video>` + Canvas.
+- Web playback uses the browser decoder first and lazily falls back to a single-thread
+  `ffmpeg.wasm` remux/transcode for MKV, AVI, and unsupported codecs. The core is
+  configurable with `VITE_FFMPEG_CORE_BASE_URL`; see [docs/WEB_MEDIA.md](docs/WEB_MEDIA.md).
+- Not yet: collaborative editing, signed installers, and a production CORS relay for web.

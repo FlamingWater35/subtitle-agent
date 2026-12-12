@@ -40,6 +40,34 @@ const macos = target.includes('apple-darwin');
 const linux = target.includes('linux');
 const arm = target.startsWith('aarch64');
 
+export function sourcesForTarget(value) {
+  const isWindows = value.includes('windows');
+  const isMacos = value.includes('apple-darwin');
+  const isLinux = value.includes('linux');
+  const isArm = value.startsWith('aarch64');
+  if (isWindows) {
+    return isArm
+      ? ['https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-winarm64-gpl-9.1.zip']
+      : ['https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip'];
+  }
+  if (isMacos) {
+    const arch = isArm ? 'arm64' : 'x64';
+    const versions = isArm
+      ? { ffmpeg: '4.1.5', ffprobe: '5.0.1' }
+      : { ffmpeg: '4.1.0', ffprobe: '5.1.0' };
+    return [
+      `https://registry.npmjs.org/@ffmpeg-installer/darwin-${arch}/-/darwin-${arch}-${versions.ffmpeg}.tgz`,
+      `https://registry.npmjs.org/@ffprobe-installer/darwin-${arch}/-/darwin-${arch}-${versions.ffprobe}.tgz`,
+    ];
+  }
+  if (isLinux) {
+    return [
+      `https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${isArm ? 'arm64' : 'amd64'}-static.tar.xz`,
+    ];
+  }
+  return [];
+}
+
 if (!windows && !macos && !linux) {
   console.error(`Unsupported FFmpeg target: ${target}`);
   process.exit(1);
@@ -55,6 +83,36 @@ const platform = {
   ffmpeg: path.join(binariesDir, `ffmpeg-${target}${windows ? '.exe' : ''}`),
   ffprobe: path.join(binariesDir, `ffprobe-${target}${windows ? '.exe' : ''}`),
 };
+
+if (process.argv.includes('--list-sources')) {
+  console.log(JSON.stringify(sourcesForTarget(target), null, 2));
+  process.exit(0);
+}
+
+if (process.argv.includes('--check-sources')) {
+  const targets = [
+    'x86_64-pc-windows-msvc',
+    'aarch64-pc-windows-msvc',
+    'x86_64-apple-darwin',
+    'aarch64-apple-darwin',
+    'x86_64-unknown-linux-gnu',
+    'aarch64-unknown-linux-gnu',
+  ];
+  let failed = false;
+  for (const candidate of targets) {
+    for (const url of sourcesForTarget(candidate)) {
+      try {
+        const response = await fetch(url, { method: 'HEAD', redirect: 'follow' });
+        console.log(`${response.ok ? 'ok' : 'fail'} ${response.status} ${candidate} ${url}`);
+        if (!response.ok) failed = true;
+      } catch (error) {
+        console.log(`fail network ${candidate} ${url}: ${error.message}`);
+        failed = true;
+      }
+    }
+  }
+  process.exit(failed ? 1 : 0);
+}
 
 async function download(url, destination) {
   if (existsSync(destination) && !force) return destination;
@@ -121,9 +179,7 @@ async function install(binary, destination) {
 
 async function fetchWindows() {
   const archive = path.join(cacheDir, `windows-${arm ? 'arm64' : 'x64'}.zip`);
-  const url = arm
-    ? 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip'
-    : 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
+  const [url] = sourcesForTarget(target);
   await download(url, archive);
   const scratch = path.join(cacheDir, `extract-windows-${arm ? 'arm64' : 'x64'}`);
   await rm(scratch, { recursive: true, force: true });
@@ -137,7 +193,7 @@ async function fetchWindows() {
 async function fetchLinux() {
   const archName = arm ? 'arm64' : 'amd64';
   const archive = path.join(cacheDir, `linux-${archName}.tar.xz`);
-  await download(`https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${archName}-static.tar.xz`, archive);
+  await download(sourcesForTarget(target)[0], archive);
   const scratch = path.join(cacheDir, `extract-linux-${archName}`);
   await rm(scratch, { recursive: true, force: true });
   await mkdir(scratch, { recursive: true });
@@ -149,14 +205,15 @@ async function fetchLinux() {
 
 async function fetchMacos() {
   const archName = arm ? 'arm64' : 'x64';
+  const [ffmpegUrl, ffprobeUrl] = sourcesForTarget(target);
   const packages = [
     {
       name: 'ffmpeg',
-      url: `https://registry.npmjs.org/@ffmpeg-installer/darwin-${archName}/-/darwin-${archName}-4.1.5.tgz`,
+      url: ffmpegUrl,
     },
     {
       name: 'ffprobe',
-      url: `https://registry.npmjs.org/@ffprobe-installer/darwin-${archName}/-/darwin-${archName}-5.0.1.tgz`,
+      url: ffprobeUrl,
     },
   ];
   for (const entry of packages) {

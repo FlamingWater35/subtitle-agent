@@ -52,12 +52,19 @@ subtitle canvas, timeline, diff review, glossary, export, and shortcuts all work
 | `npm test` | Vitest domain, provider, adapter, and store tests |
 | `npm run typecheck` | Strict TypeScript, no emit |
 | `npm run check` | Typecheck + tests + production UI build |
+| `npm run check:rust` | `cargo check` for the desktop host |
 | `npm run e2e` | Playwright flows against the Vite app |
 | `npm run build:ui` | Production UI bundle |
 | `npm run ffmpeg:ensure` | Fetch FFmpeg/FFprobe sidecars for this target |
+| `npm run ffmpeg:sources` | HEAD-check every supported platform's FFmpeg archive |
 | `npm run ffmpeg:manifest -- --version=… --base-url=…` | Hash sidecars into an update manifest |
 | `npm run tauri:build` | MSI/NSIS, AppImage/deb, or macOS bundle |
 | `cargo check --manifest-path src-tauri/Cargo.toml` | Rust host compile check |
+
+VS Code is configured to link `src-tauri/Cargo.toml` for rust-analyzer. If diagnostics
+ever disagree with `npm run check:rust`, run **Rust Analyzer: Restart Server**; an
+unreloaded analyzer can report missing `tauri::command`/module errors for a file whose
+Cargo build is clean.
 
 ## Using the agent
 
@@ -166,18 +173,17 @@ This is the initial vertical slice, and it is deliberately honest about its edge
   libass preview, browser and Tauri adapters, OpenAI/Anthropic/Gemini/OpenRouter/custom
   providers, the bounded tool loop, glossary locking, source ingestion and hybrid RAG,
   desktop keyring/media/font/RAG commands, Playwright coverage.
-- Requires local FFmpeg: probing media, frame extraction, contact sheets, waveform,
-  scene analysis, and burn-in verification.
+- Desktop requires local FFmpeg: probing media, frame extraction, contact sheets,
+  waveform, scene analysis, burn-in verification, and remux/proxy playback. The web
+  build falls back to a lazily loaded `ffmpeg.wasm` remuxer for MKV/AVI and unsupported
+  codecs; see [docs/WEB_MEDIA.md](docs/WEB_MEDIA.md).
 - Added after the first cut: bundled FFmpeg sidecars for Windows/Linux/macOS, managed
   media-engine updates with hash pinning, automatic remux/proxy playback, draggable
   `\pos` handles, structured karaoke timing, vector drawing inspection/scaling with
   draggable path points, and a deterministic desktop startup path with a writable
   WebView2 data directory.
-- Still open: automatic silencedetect-based
-  timing suggestions, signed installers (a certificate is required), and a full
-  ffmpeg.wasm fallback for browsers that cannot decode a source container. The browser
-  adapter already extracts frames, contact sheets, waveforms, and scene cuts with
-  `<video>` + Canvas; it does not need ffmpeg.wasm for those paths.
+- Still open: automatic silencedetect-based timing suggestions and signed installers
+  (a certificate is required).
 
 See [DESIGN.md](DESIGN.md) for the deeper decisions and [AGENTS.md](AGENTS.md) for the
 repository's change rules. Licensed under MIT.

@@ -2,6 +2,7 @@ import type { PlatformPorts, ToastPort } from '@subtitle-agent/platform-ports';
 import { WebFileRegistry } from './filesystem.js';
 import { WebFileSystem } from './filesystem.js';
 import { WebMediaEngine } from './media.js';
+import type { WebRemuxOptions } from './remux.js';
 import { WebDocumentReader } from './documents.js';
 import { WebRagStore, MemoryRagStore } from './rag.js';
 import { WebCryptoSecretStore, MemorySecretStore } from './secrets.js';
@@ -11,6 +12,8 @@ import { WebFontRegistry } from './fonts.js';
 export interface WebPlatformOptions {
   toast?: ToastPort;
   http?: PlatformPorts['http'];
+  /** Optional self-hosted ffmpeg-core directory; defaults to the pinned unpkg build. */
+  remux?: WebRemuxOptions;
 }
 
 function defaultToast(): ToastPort {
@@ -26,7 +29,7 @@ function defaultToast(): ToastPort {
 export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPorts {
   const registry = new WebFileRegistry();
   const files = new WebFileSystem(registry);
-  const media = new WebMediaEngine(registry);
+  const media = new WebMediaEngine(registry, { remux: options.remux });
   const documents = new WebDocumentReader(registry);
   const rag = typeof indexedDB !== 'undefined' ? new WebRagStore() : new MemoryRagStore();
   const secrets =
@@ -60,6 +63,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPor
 
 export * from './filesystem.js';
 export * from './media.js';
+export * from './remux.js';
 export * from './documents.js';
 export * from './idb.js';
 export * from './rag.js';

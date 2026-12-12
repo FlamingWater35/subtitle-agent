@@ -1,7 +1,7 @@
 Subtitle Agent bundles FFmpeg and FFprobe as separate executables.
 
 The binaries are unmodified builds downloaded by scripts/fetch-ffmpeg.mjs:
-- Windows: https://www.gyan.dev/ffmpeg/builds/ (GPL build; FFmpeg 9.1 era)
+- Windows: https://github.com/BtbN/FFmpeg-Builds/releases (GPL static build)
 - Linux: https://johnvansickle.com/ffmpeg/ (static GPL build)
 - macOS: @ffmpeg-installer and @ffprobe-installer npm packages (GPL builds)
 

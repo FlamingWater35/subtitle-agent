@@ -61,9 +61,10 @@ production manifests should be HTTPS.
 
 ## Licensing
 
-The Windows build is Gyan's GPL build; Linux is John Van Sickle's static build;
-macOS uses the GPL `@ffmpeg-installer` and `@ffprobe-installer` packages. The app
-invokes them as separate executables. The license text is bundled at
+The Windows build is BtbN's GPL static build; Linux is John Van Sickle's static build;
+macOS uses the GPL `@ffmpeg-installer` and `@ffprobe-installer` packages (the x64 and
+arm64 packages publish independently). The app invokes them as separate executables.
+The license text is bundled at
 `src-tauri/resources/ffmpeg/LICENSE.txt` and the attribution at `NOTICE.txt`.
 If you redistribute builds with different configure flags, update the notice and
 confirm the license of those builds.

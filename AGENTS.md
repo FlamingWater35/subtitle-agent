@@ -15,7 +15,7 @@ without ever bypassing the document model.
 packages/core-domain/     Pure TS: parsers, sanitizer, converter, undo, glossary, modes
 packages/platform-ports/  Typed port interfaces only; no implementations
 packages/ai-orchestrator/ Providers, tool schemas, agent loop, frame planning, RAG chunking
-packages/adapter-web/     Browser adapters (Blob URLs, canvas frames, IndexedDB, WebCrypto)
+packages/adapter-web/     Browser adapters (Blob URLs, canvas frames, ffmpeg.wasm remux, IndexedDB)
 packages/adapter-tauri/   Desktop adapters (invoke into src-tauri)
 apps/desktop-ui/          React 19 + Vite + Zustand UI; the only place DOM lives
 src-tauri/                Rust host: local media server, FFmpeg, fonts, SQLite, keyring
@@ -45,6 +45,7 @@ npm run dev              # Vite UI at http://localhost:5173 (web adapter + studi
 npm test                 # Vitest unit/integration tests
 npm run typecheck        # strict TypeScript, no emit
 npm run check            # typecheck + tests + production UI build
+npm run check:rust       # cargo check for the Tauri host
 npm run e2e              # Playwright (install browsers first if needed)
 npm run tauri:dev        # desktop app (requires Rust + Tauri prerequisites)
 npm run tauri:build      # MSI/NSIS, AppImage/deb, or macOS bundle
@@ -78,6 +79,7 @@ either a component test or an e2e assertion. Rust changes additionally require
 - Pure domain functions: table-driven Vitest tests, including malformed input.
 - Agent/provider code: mock `fetch`; assert request shape, retry, abort, and tool errors.
 - Browser adapters: jsdom + fake-indexeddb, or pure functions extracted from adapters.
+  ffmpeg.wasm command/caching tests use an injected fake runtime, never a network core.
 - UI: Testing Library for interactive invariants; e2e for the full demo project.
 - Never delete a test to make a change pass. If behavior intentionally changes,
   update the test name and assertion together and explain why in the commit.
@@ -96,6 +98,8 @@ either a component test or an e2e assertion. Rust changes additionally require
   Never download an update without a full SHA-256 and size check.
 - Playback proxies live under the app cache and are disposable. Never write a proxy next
   to the source media or into the bundle.
+- Web media is processed in the tab. The ffmpeg.wasm core may be fetched from the pinned
+  CDN or a same-origin copy; never upload source media to a relay or logging service.
 - The desktop window is created in Rust setup with an explicit WebView2 data directory.
   Do not set `create: true` in `tauri.conf.json`; it reintroduces the silent startup
   failure documented in `docs/DESKTOP_DEBUGGING.md`.
