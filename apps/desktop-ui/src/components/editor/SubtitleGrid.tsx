@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Filter, Plus, Search, Trash2, X } from 'lucide-react';
+import { FileUp, Filter, Plus, Search, Trash2, X } from 'lucide-react';
 import { stripAssTags } from '@subtitle-agent/core-domain';
 import { useProjectStore } from '../../stores/projectStore.js';
 import { usePlaybackStore } from '../../stores/playbackStore.js';
@@ -16,6 +16,7 @@ export function SubtitleGrid() {
   const selectEvent = useProjectStore((state) => state.selectEvent);
   const focusEvent = useProjectStore((state) => state.focusEvent);
   const addLine = useProjectStore((state) => state.addLine);
+  const importSubtitle = useProjectStore((state) => state.importSubtitle);
   const deleteSelected = useProjectStore((state) => state.deleteSelected);
   const currentMs = usePlaybackStore((state) => state.currentMs);
   const [query, setQuery] = useState('');
@@ -81,7 +82,7 @@ export function SubtitleGrid() {
           Subtitles
           <span className="editor-toolbar__count">
             {filtered.length === document.events.length
-              ? `${document.events.length} lines`
+              ? `${document.events.length} ${document.events.length === 1 ? 'line' : 'lines'}`
               : `${filtered.length} of ${document.events.length}`}
           </span>
           {selected.size > 0 ? (
@@ -110,6 +111,15 @@ export function SubtitleGrid() {
             </button>
           ) : null}
         </div>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Import subtitles"
+          title="Import an ASS or SRT file, replacing this document"
+          onClick={() => void importSubtitle()}
+        >
+          <FileUp />
+        </button>
         <button
           type="button"
           className="icon-btn"
@@ -151,7 +161,13 @@ export function SubtitleGrid() {
             {document.events.length === 0 ? (
               <>
                 <strong>No subtitle lines yet</strong>
-                Add a line, import a subtitle, or load an embedded text track from the export dialog.
+                <span>
+                  Add a line, import a subtitle, or load an embedded text track from the export
+                  dialog.
+                </span>
+                <button type="button" className="btn" onClick={() => void importSubtitle()}>
+                  <FileUp /> Import subtitles
+                </button>
               </>
             ) : (
               <>

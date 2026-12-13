@@ -65,6 +65,7 @@ interface ProjectState {
   isDemo: boolean;
   busy: boolean;
   busyLabel: string | null;
+  openingVideo: boolean;
   projectName: string;
   fileName: string;
   subtitleName: string;
@@ -273,6 +274,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     isDemo: false,
     busy: false,
     busyLabel: null,
+    openingVideo: false,
     projectName: 'Untitled project',
     fileName: '',
     subtitleName: 'untitled.ass',
@@ -320,6 +322,8 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         loaded: true,
         isDemo: true,
         busy: false,
+        openingVideo: false,
+        busyLabel: null,
         projectName: demo.projectName,
         fileName: demo.fileName,
         subtitleName: demo.subtitleName,
@@ -374,7 +378,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     async openVideoFromRef(file: FileRef) {
       const { platform } = get();
       if (!platform) return;
-      set({ busy: true, busyLabel: 'Preparing playback…' });
+      set({ busy: true, busyLabel: 'Preparing playback…', openingVideo: true });
       try {
         const metadata = await platform.media.probe(file);
         await registerVideoFonts(platform, file);
@@ -396,6 +400,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           isDemo: false,
           busy: false,
           busyLabel: null,
+          openingVideo: false,
           projectName: title,
           fileName: file.name,
           subtitleName: `${title.replace(/\s+/g, '-').toLowerCase()}.ass`,
@@ -441,7 +446,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        set({ busy: false, busyLabel: null });
+        set({ busy: false, busyLabel: null, openingVideo: false });
         toast('Could not open that video', message, 'error');
       }
     },
@@ -477,6 +482,15 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         const state = get();
         const document = parsed.value;
         history = new EditHistory();
+        const checkpoint =
+          state.document.events.length > 0
+            ? makeCheckpoint(
+                state.document,
+                state.glossary,
+                'Before subtitle import',
+                'agent_auto',
+              )
+            : null;
         const projectName =
           state.media && state.fileName
             ? state.projectName
@@ -489,6 +503,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           subtitleName: file.name,
           embeddedSubtitleIndex: null,
           document,
+          checkpoints: checkpoint ? [checkpoint, ...state.checkpoints] : state.checkpoints,
           selectedIds: [],
           activeId: null,
           touched: {},
@@ -597,6 +612,9 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       set({
         loaded: true,
         isDemo: false,
+        openingVideo: false,
+        busy: false,
+        busyLabel: null,
         projectName: draft.projectName,
         fileName: draft.fileName,
         subtitleName: draft.subtitleName,
@@ -1050,6 +1068,9 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       set({
         loaded: false,
         isDemo: false,
+        busy: false,
+        busyLabel: null,
+        openingVideo: false,
         projectName: 'Untitled project',
         fileName: '',
         subtitleName: 'untitled.ass',

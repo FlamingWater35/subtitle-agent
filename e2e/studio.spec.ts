@@ -152,6 +152,33 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.getByRole('button', { name: /^Play$/ })).toBeVisible();
   });
 
+  test('keeps a seek drag alive past the edges of the bar', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const scrub = page.getByRole('slider', { name: 'Playhead' });
+    const box = await scrub.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 80, box.y + 140, { steps: 5 });
+    await expect(scrub).toHaveAttribute('aria-valuenow', '0');
+    const cursor = await page.evaluate(() => getComputedStyle(document.body).cursor);
+    expect(cursor).toBe('ew-resize');
+
+    await page.mouse.move(box.x + box.width + 120, box.y + 140, { steps: 6 });
+    const farRight = Number(await scrub.getAttribute('aria-valuenow'));
+    expect(farRight).toBeGreaterThan(35_000);
+
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).cursor))
+      .not.toBe('ew-resize');
+  });
+
   test('offers installed and downloadable Google fonts in the style picker', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /open the demo project/i }).click();
@@ -197,5 +224,39 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.locator('.grid__row')).toContainText('Dropped line');
     await expect(page.getByText('Suggested starting points')).toBeVisible();
     await expect(page.getByText('Demo project', { exact: true })).toHaveCount(0);
+  });
+
+  test('imports subtitles from the editor toolbar', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const ass = [
+      '[Script Info]',
+      'ScriptType: v4.00+',
+      'PlayResX: 1920',
+      'PlayResY: 1080',
+      '',
+      '[V4+ Styles]',
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+      'Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,30,1',
+      '',
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      'Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Editor import',
+      '',
+    ].join('\n');
+    const chooserPromise = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import subtitles' }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({
+      name: 'editor-import.ass',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(ass),
+    });
+
+    await expect(page.locator('.editor-toolbar__count')).toContainText('1 line');
+    await expect(page.locator('.grid__row')).toHaveCount(1);
+    await expect(page.locator('.grid__row')).toContainText('Editor import');
   });
 });

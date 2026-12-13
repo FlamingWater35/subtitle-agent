@@ -491,10 +491,10 @@ export function ExportModal() {
     >
       <div className="segmented modal-tabs" role="group" aria-label="Export target">
         <button type="button" aria-pressed={tab === 'subtitles'} onClick={() => setTab('subtitles')}>
-          <FileCode2 size={12} style={{ marginRight: 5 }} /> Subtitle file
+          <FileCode2 size={12} /> Subtitle file
         </button>
         <button type="button" aria-pressed={tab === 'video'} onClick={() => setTab('video')}>
-          <Film size={12} style={{ marginRight: 5 }} /> Video + subtitles
+          <Film size={12} /> Video + subtitles
         </button>
       </div>
 
@@ -512,7 +512,7 @@ export function ExportModal() {
                     setBaseName((name) => name.replace(/\.srt$/i, ''));
                   }}
                 >
-                  <FileCode2 size={12} style={{ marginRight: 5 }} /> ASS
+                  <FileCode2 size={12} /> ASS
                 </button>
                 <button
                   type="button"
@@ -522,7 +522,7 @@ export function ExportModal() {
                     setBaseName((name) => name.replace(/\.ass$/i, ''));
                   }}
                 >
-                  <FileText size={12} style={{ marginRight: 5 }} /> SRT
+                  <FileText size={12} /> SRT
                 </button>
               </div>
             </div>

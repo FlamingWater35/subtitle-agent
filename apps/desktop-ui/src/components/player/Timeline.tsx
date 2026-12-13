@@ -3,6 +3,7 @@ import { useProjectStore } from '../../stores/projectStore.js';
 import { usePlaybackStore } from '../../stores/playbackStore.js';
 import { formatDuration } from '../../lib/format.js';
 import { demoWaveform } from '../../lib/demo.js';
+import { beginPointerDrag } from '../../lib/pointer-drag.js';
 
 interface TimelineProps {
   onPreviewSeek?: (ms: number) => void;
@@ -17,8 +18,9 @@ export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
   const storedWaveform = usePlaybackStore((state) => state.waveform);
   const storeSeek = usePlaybackStore((state) => state.seek);
   const storePlay = usePlaybackStore((state) => state.play);
+  const storePause = usePlaybackStore((state) => state.pause);
   const trackRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const resumeRef = useRef(false);
   const previewFrameRef = useRef<number | null>(null);
   const pendingMsRef = useRef<number | null>(null);
@@ -27,6 +29,7 @@ export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
   useEffect(() => {
     return () => {
       if (previewFrameRef.current !== null) cancelAnimationFrame(previewFrameRef.current);
+      dragCleanupRef.current?.();
     };
   }, []);
 
@@ -85,45 +88,33 @@ export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
         className="wave"
         ref={trackRef}
         onPointerDown={(event) => {
-          draggingRef.current = true;
           resumeRef.current = playing;
-          event.currentTarget.setPointerCapture(event.pointerId);
+          dragCleanupRef.current?.();
+          dragCleanupRef.current = beginPointerDrag(event, {
+            onMove(clientX) {
+              const next = msAt(clientX);
+              if (next === null) return;
+              pendingMsRef.current = next;
+              if (previewFrameRef.current !== null) return;
+              previewFrameRef.current = requestAnimationFrame(() => {
+                previewFrameRef.current = null;
+                const pending = pendingMsRef.current;
+                if (pending === null) return;
+                preview(pending);
+              });
+            },
+            onEnd(clientX, cancelled) {
+              dragCleanupRef.current = null;
+              const next = pendingMsRef.current ?? msAt(clientX);
+              if (cancelled) {
+                resumeRef.current = false;
+                storePause();
+              }
+              commit(next);
+            },
+          });
           const next = msAt(event.clientX);
           if (next !== null) preview(next);
-        }}
-        onPointerMove={(event) => {
-          if (!draggingRef.current) return;
-          const next = msAt(event.clientX);
-          if (next === null) return;
-          pendingMsRef.current = next;
-          if (previewFrameRef.current !== null) return;
-          previewFrameRef.current = requestAnimationFrame(() => {
-            previewFrameRef.current = null;
-            const pending = pendingMsRef.current;
-            if (pending === null) return;
-            preview(pending);
-          });
-        }}
-        onPointerUp={(event) => {
-          const next = pendingMsRef.current;
-          draggingRef.current = false;
-          try {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          } catch {
-            // Capture can already be gone when the pointer leaves the window.
-          }
-          commit(next);
-        }}
-        onPointerCancel={() => {
-          const next = pendingMsRef.current;
-          draggingRef.current = false;
-          commit(next);
-        }}
-        onLostPointerCapture={() => {
-          if (!draggingRef.current) return;
-          const next = pendingMsRef.current;
-          draggingRef.current = false;
-          commit(next);
         }}
       >
         {document.events.map((event) => (

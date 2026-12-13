@@ -19,12 +19,16 @@ assistant that can only see text. Subtitle Agent keeps both in one workspace:
 - **The preview is the render.** JASSUB (libass compiled to WASM) paints the demo stage
   and real video in a WebGL canvas. A typographic DOM overlay is the fallback if WebGL or
   workers are unavailable.
+- **Opening and seeking stay legible.** A progress card covers probe/remux startup, the
+  stage shows a loader until the first decoded frame, and both seek surfaces paint frames
+  while the pointer is down. Dragging past the bar keeps the seek and cursor under control.
 - **The agent is bounded.** It gets a narrow, Zod-validated tool schema. Every batch runs
   through the sanitizer, creates a checkpoint, and can be reviewed line by line.
 - **Everything local.** Media, fonts, source novels, projects, and keys stay on the
   machine. There is no account, cloud project, or telemetry.
-- **Finishing is part of editing.** Import an embedded subtitle track, edit it, add or
-  drop font attachments, and write a new MKV with softsubs without a separate muxing tool.
+- **Finishing is part of editing.** Import an embedded subtitle track or a standalone
+  ASS/SRT file from the grid, edit it, add or drop font attachments, and write a new MKV
+  with softsubs without a separate muxing tool.
 
 The Vite app runs today in a browser with the reference web adapter. The Tauri v2 host
 adds native dialogs, an OS keyring, a tokenized loopback media server, FFmpeg frame

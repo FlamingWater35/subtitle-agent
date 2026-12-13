@@ -69,10 +69,18 @@ transcodes as a last resort. JASSUB renders through libass/WASM/WebGL2, so Windo
 Linux see the same typesetting. The player component uses a `SubtitleRenderer` port-like
 interface and falls back to a DOM overlay if JASSUB cannot initialize.
 
-Both scrub surfaces share one seek path in `PlayerStage`: pointer drags preview the time
-in the store, the video is positioned on release, and playback resumes only if it was
-playing. A pending seek is reapplied after metadata and retried once if the decoder lands
+Both scrub surfaces share one seek path in `PlayerStage`: each drag previews the time in
+the store and seeks the `<video>` at a throttled ~12 Hz while the pointer is down, then
+applies the exact position and resumes only if playback was running before the drag. The
+drag owns window-level pointer listeners (not just element capture), so leaving the bar
+vertically or horizontally neither stops the seek nor changes the cursor to a no-drop
+state. A pending seek is reapplied after metadata and retried once if the decoder lands
 far from the requested frame, so a slow WebView2 seek cannot leave the player frozen.
+
+Opening a video is a three-stage async path (probe, font extraction, playback source).
+`OpeningOverlay` covers it with an indeterminate progress card, and the stage keeps a
+loader until the first decoded frame; `onError` replaces that loader with a recovery
+message instead of leaving an unexplained black stage.
 
 On Windows Chromium, JASSUB's desynchronized WebGL surface can promote the underlying
 video to a DirectComposition overlay that turns black after a seek. `.stage` therefore
@@ -258,6 +266,8 @@ demo" link opens a fully populated project for evaluation.
 - Grid columns adapt to mode. SRT hides layer/style/margins/effect. Active row gets a
   yellow cue tab and the video seeks on click. Agent-modified rows get a yellow gutter
   and an inline "review" affordance.
+- The grid toolbar imports an ASS/SRT file in place. Import resets undo history but
+  stores a checkpoint first, so the previous edit remains recoverable.
 - Inspector edits the selected event's timing, style, and raw text, with a live tag
   parser hint. In SRT it becomes an upgrade explainer card.
 - Agent dock streams steps as compact cards: thinking line, tool name + args summary,

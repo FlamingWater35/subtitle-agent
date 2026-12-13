@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   CheckCheck,
   Eraser,
+  FileUp,
   History,
   Plus,
   Sparkles,
@@ -20,6 +21,7 @@ export function QuickBar() {
   const clearUnusedStyles = useProjectStore((state) => state.clearUnusedStyles);
   const convertToAss = useProjectStore((state) => state.convertToAss);
   const addLine = useProjectStore((state) => state.addLine);
+  const importSubtitle = useProjectStore((state) => state.importSubtitle);
   const createCheckpoint = useProjectStore((state) => state.createCheckpoint);
   const sources = useProjectStore((state) => state.sources);
   const touched = useProjectStore((state) => state.touched);
@@ -69,6 +71,9 @@ export function QuickBar() {
           }}
         >
           <Plus /> Add line
+        </button>
+        <button type="button" className="btn" onClick={() => void importSubtitle()}>
+          <FileUp /> Import
         </button>
         <button
           type="button"

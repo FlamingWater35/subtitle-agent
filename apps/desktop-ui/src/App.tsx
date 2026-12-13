@@ -9,6 +9,7 @@ import { Workspace } from './components/workspace/Workspace.js';
 import { SettingsModal } from './components/modals/SettingsModal.js';
 import { ExportModal } from './components/modals/ExportModal.js';
 import { HistoryModal } from './components/modals/HistoryModal.js';
+import { OpeningOverlay } from './components/OpeningOverlay.js';
 import { Toasts } from './components/Toasts.js';
 import { useShortcuts } from './shortcuts/useShortcuts.js';
 
@@ -18,6 +19,8 @@ export function App() {
   const started = useRef(false);
   const loaded = useProjectStore((state) => state.loaded);
   const projectName = useProjectStore((state) => state.projectName);
+  const openingVideo = useProjectStore((state) => state.openingVideo);
+  const busyLabel = useProjectStore((state) => state.busyLabel);
   const dialog = useUiStore((state) => state.dialog);
 
   useEffect(() => {
@@ -105,6 +108,7 @@ export function App() {
         {dialog === 'settings' ? <SettingsModal /> : null}
         {dialog === 'export' ? <ExportModal /> : null}
         {dialog === 'history' ? <HistoryModal /> : null}
+        {openingVideo ? <OpeningOverlay label={busyLabel ?? 'Preparing playback…'} /> : null}
         <Toasts />
       </div>
     </PlatformProvider>

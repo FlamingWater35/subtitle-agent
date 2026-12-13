@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CircleAlert,
   Maximize2,
   Pause,
   Play,
@@ -17,6 +18,7 @@ import { PositionEditor } from './PositionEditor.js';
 import { DrawingOverlay } from './DrawingOverlay.js';
 import { JassubPreview, type JassubStatus } from './JassubPreview.js';
 import { Timeline } from './Timeline.js';
+import { beginPointerDrag } from '../../lib/pointer-drag.js';
 
 function DemoScene() {
   return (
@@ -62,12 +64,14 @@ export function PlayerStage() {
   const seekRetryRef = useRef(0);
   const previewingRef = useRef(false);
   const resumeAfterScrubRef = useRef(false);
+  const previewSeekAtRef = useRef(0);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
   const [dragMs, setDragMs] = useState<number | null>(null);
-  const draggingRef = useRef(false);
   const dragMsRef = useRef<number | null>(null);
   const [jassubStatus, setJassubStatus] = useState<JassubStatus>('loading');
   const [videoReady, setVideoReady] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const synthetic = !playbackUrl;
 
   const clearSeekTarget = () => {
@@ -123,6 +127,16 @@ export function PlayerStage() {
     previewingRef.current = true;
     seekTargetRef.current = next;
     seek(next);
+    const video = videoRef.current;
+    if (!video || synthetic) return;
+    // Paint frames during the drag instead of waiting for pointerup. Keeping
+    // this around 12 Hz avoids queueing a seek for every pointer sample; the
+    // final exact position is still applied by seekTo on release.
+    const now = performance.now();
+    if (now - previewSeekAtRef.current < 70) return;
+    previewSeekAtRef.current = now;
+    if (!video.paused) video.pause();
+    applyVideoSeek(video, next);
   };
 
   const seekTo = (ms: number, resume: boolean) => {
@@ -146,8 +160,14 @@ export function PlayerStage() {
 
   useEffect(() => {
     clearSeekTarget();
+    setVideoReady(false);
+    setVideoError(null);
     return clearSeekTarget;
   }, [playbackUrl]);
+
+  useEffect(() => {
+    return () => dragCleanupRef.current?.();
+  }, []);
 
   useEffect(() => {
     const element = stageRef.current;
@@ -182,7 +202,7 @@ export function PlayerStage() {
       } else {
         const video = videoRef.current;
         if (video) {
-          if (state.playing && video.paused && !video.seeking) {
+          if (state.playing && video.paused && !video.seeking && !previewingRef.current) {
             resumeVideo(video);
           } else if (!state.playing && !video.paused) {
             video.pause();
@@ -257,12 +277,15 @@ export function PlayerStage() {
               settleSeek();
             }}
             onLoadedData={() => {
+              setVideoReady(true);
+              setVideoError(null);
               const pending = seekTargetRef.current;
               if (pending !== null && !previewingRef.current) {
                 const video = videoRef.current;
                 if (video) applyVideoSeek(video, pending);
               }
             }}
+            onCanPlay={() => setVideoReady(true)}
             onLoadedMetadata={(event) => {
               const duration = event.currentTarget.duration;
               if (Number.isFinite(duration) && duration > 0) {
@@ -272,7 +295,12 @@ export function PlayerStage() {
               if (pending > 0 && Number.isFinite(pending)) {
                 applyVideoSeek(event.currentTarget, pending);
               }
-              setVideoReady(true);
+            }}
+            onError={() => {
+              setVideoReady(false);
+              setVideoError(
+                'This video could not be decoded. Try an MP4 with H.264 video, or re-open the file to rebuild its playback proxy.',
+              );
             }}
             onEnded={() => usePlaybackStore.getState().pause()}
           />
@@ -304,6 +332,13 @@ export function PlayerStage() {
         <PositionEditor stageWidth={stageSize.width} stageHeight={stageSize.height} />
 
         {synthetic ? <div className="stage__demo-note">Demo stage · synthetic playback · no media upload</div> : null}
+        {!synthetic && (!videoReady || videoError) ? (
+          <div className="stage__loading" role="status" aria-live="polite">
+            {videoError ? <CircleAlert /> : <span className="spinner" aria-hidden="true" />}
+            <strong>{videoError ? 'Video could not be loaded' : 'Loading video…'}</strong>
+            <span>{videoError ?? 'Reading the first frame and attaching subtitles.'}</span>
+          </div>
+        ) : null}
 
         <div className="stage__controls">
           <div className="transport">
@@ -391,48 +426,31 @@ export function PlayerStage() {
             aria-valuetext={formatDuration(displayMs)}
             tabIndex={0}
             onPointerDown={(event) => {
-              draggingRef.current = true;
               resumeAfterScrubRef.current = usePlaybackStore.getState().playing;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              const next = timeFromPointer(event.clientX, event.currentTarget);
+              previewSeekAtRef.current = 0;
+              const rail = event.currentTarget;
+              dragCleanupRef.current?.();
+              dragCleanupRef.current = beginPointerDrag(event, {
+                onMove(clientX) {
+                  const next = timeFromPointer(clientX, rail);
+                  if (next === null) return;
+                  dragMsRef.current = next;
+                  setDragMs(next);
+                  previewSeek(next);
+                },
+                onEnd(clientX, cancelled) {
+                  dragCleanupRef.current = null;
+                  const next = dragMsRef.current ?? timeFromPointer(clientX, rail);
+                  dragMsRef.current = null;
+                  setDragMs(null);
+                  if (cancelled) usePlaybackStore.getState().pause();
+                  if (next !== null) seekTo(next, cancelled ? false : resumeAfterScrubRef.current);
+                },
+              });
+              const next = timeFromPointer(event.clientX, rail);
               dragMsRef.current = next;
               setDragMs(next);
               if (next !== null) previewSeek(next);
-            }}
-            onPointerMove={(event) => {
-              if (!draggingRef.current) return;
-              const next = timeFromPointer(event.clientX, event.currentTarget);
-              if (next === null) return;
-              dragMsRef.current = next;
-              setDragMs(next);
-              previewSeek(next);
-            }}
-            onPointerUp={(event) => {
-              const next = dragMsRef.current;
-              draggingRef.current = false;
-              dragMsRef.current = null;
-              setDragMs(null);
-              try {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              } catch {
-                // Capture can already be gone when the pointer leaves the window.
-              }
-              if (next !== null) seekTo(next, resumeAfterScrubRef.current);
-            }}
-            onPointerCancel={() => {
-              const next = dragMsRef.current;
-              draggingRef.current = false;
-              dragMsRef.current = null;
-              setDragMs(null);
-              if (next !== null) seekTo(next, resumeAfterScrubRef.current);
-            }}
-            onLostPointerCapture={() => {
-              if (!draggingRef.current) return;
-              const next = dragMsRef.current;
-              draggingRef.current = false;
-              dragMsRef.current = null;
-              setDragMs(null);
-              if (next !== null) seekTo(next, resumeAfterScrubRef.current);
             }}
             onKeyDown={(event) => {
               if (event.key === 'ArrowLeft') seekTo(currentMs - frameMs, false);

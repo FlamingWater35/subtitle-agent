@@ -529,6 +529,87 @@ button.chip:hover:not(:disabled) {
   font-weight: 570;
 }
 
+.opening {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(5, 7, 10, 0.78);
+  backdrop-filter: blur(9px);
+}
+
+.opening__card {
+  width: min(430px, 100%);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 15px;
+  align-items: center;
+  padding: 20px;
+  border: 1px solid #2a303c;
+  border-radius: 12px;
+  background: #13161c;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+}
+
+.opening__mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--cue-line);
+  border-radius: 9px;
+  background: var(--cue-wash);
+  color: var(--cue);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.opening__copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.opening__copy strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.opening__hint {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  line-height: 1.45;
+}
+
+.opening__rail {
+  grid-column: 1 / -1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #0b0e13;
+}
+
+.opening__rail span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cue);
+  animation: opening-sweep 1.25s ease-in-out infinite;
+}
+
+@keyframes opening-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
 /* --------------------------------------------------------------- launcher */
 
 .launcher {
@@ -973,6 +1054,54 @@ button.chip:hover:not(:disabled) {
      compositor path. Without it, Chromium on Windows can promote the video to a
      DirectComposition overlay that turns black after a seek. */
   filter: opacity(0.999);
+}
+
+.stage__loading {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 24px;
+  text-align: center;
+  background: #05070a;
+  color: var(--muted);
+}
+
+.stage__loading strong {
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.stage__loading > span:last-child {
+  max-width: 420px;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+
+.stage__loading svg {
+  width: 20px;
+  height: 20px;
+  color: var(--warn);
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid rgba(250, 204, 21, 0.2);
+  border-top-color: var(--cue);
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .stage__video {
@@ -1509,6 +1638,8 @@ button.chip:hover:not(:disabled) {
   position: relative;
   height: 16px;
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
 }
 
 .scrub__rail {
@@ -1537,6 +1668,15 @@ button.chip:hover:not(:disabled) {
   background: var(--cue);
   transform: translateX(-50%);
   box-shadow: 0 0 0 2px rgba(11, 13, 16, 0.4);
+}
+
+/* While a seek drag owns the pointer, keep the resize cursor even over the
+   video surface or a disabled control. Without this WebView2 can fall back to
+   a no-drop cursor when the pointer leaves the seek bar. */
+body.is-scrubbing,
+body.is-scrubbing * {
+  cursor: ew-resize !important;
+  user-select: none !important;
 }
 
 /* timeline */
@@ -1578,6 +1718,8 @@ button.chip:hover:not(:disabled) {
   border: 1px solid #1b2029;
   overflow: hidden;
   cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 
 .wave__bars {
@@ -1893,6 +2035,14 @@ button.chip:hover:not(:disabled) {
   color: var(--muted);
   font-weight: 550;
   margin-bottom: 4px;
+}
+
+.grid__empty > span {
+  display: block;
+}
+
+.grid__empty .btn {
+  margin: 11px auto 0;
 }
 
 .grid__more {
@@ -3690,12 +3840,18 @@ button.chip:hover:not(:disabled) {
 
 .segmented button {
   flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
   height: 28px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: #798395;
   font-size: 0.6563rem;
+  white-space: nowrap;
 }
 
 .segmented button:hover {
