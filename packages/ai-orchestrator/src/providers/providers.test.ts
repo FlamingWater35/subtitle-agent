@@ -269,6 +269,11 @@ describe('provider preflight', () => {
 });
 
 describe('provider model catalog', () => {
+  it('starts without a bundled model id', () => {
+    expect(createProviderConfig('openai').modelId).toBe('');
+    expect(createProviderConfig('gemini').modelId).toBe('');
+  });
+
   it('lists OpenAI-compatible models from the configured base URL', async () => {
     const http = new MockHttp(() =>
       jsonResponse({ data: [{ id: 'gpt-a' }, { id: 'gpt-b' }] }),
