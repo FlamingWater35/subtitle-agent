@@ -10,6 +10,8 @@ test.describe('launcher and demo workspace', () => {
 
     await page.getByRole('button', { name: /open the demo project/i }).click();
     await expect(page.locator('.workspace')).toBeVisible();
+    // Force the video/JASSUB subtree off the Windows DirectComposition overlay path.
+    await expect(page.locator('.stage')).toHaveCSS('filter', 'opacity(0.999)');
     await expect(page.locator('.editor-toolbar__count')).toContainText('13 lines');
     await expect(page.locator('.grid__row')).toHaveCount(13);
     await expect(page.getByText('LIBASS', { exact: true })).toBeVisible();

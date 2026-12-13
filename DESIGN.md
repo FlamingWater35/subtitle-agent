@@ -74,6 +74,11 @@ in the store, the video is positioned on release, and playback resumes only if i
 playing. A pending seek is reapplied after metadata and retried once if the decoder lands
 far from the requested frame, so a slow WebView2 seek cannot leave the player frozen.
 
+On Windows Chromium, JASSUB's desynchronized WebGL surface can promote the underlying
+video to a DirectComposition overlay that turns black after a seek. `.stage` therefore
+carries `filter: opacity(0.999)`, a visual no-op that keeps the video/JASSUB subtree on
+the normal compositor path.
+
 **Browser adapter as the reference implementation.** The Vite app runs without Tauri,
 using File objects and Blob URLs. That path is what e2e tests drive. Desktop-specific
 behavior is tested in Rust and by mocked invoke tests.

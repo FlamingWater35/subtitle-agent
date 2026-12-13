@@ -969,6 +969,10 @@ button.chip:hover:not(:disabled) {
   overflow: hidden;
   background: #05070a;
   isolation: isolate;
+  /* A near-identity filter keeps the video/JASSUB subtree on the normal
+     compositor path. Without it, Chromium on Windows can promote the video to a
+     DirectComposition overlay that turns black after a seek. */
+  filter: opacity(0.999);
 }
 
 .stage__video {

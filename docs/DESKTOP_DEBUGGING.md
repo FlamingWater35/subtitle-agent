@@ -63,6 +63,20 @@ The script sets `CARGO_TARGET_DIR=%LOCALAPPDATA%\subtitle-agent-target` and runs
 `tauri dev`. Tauri stages `ffmpeg`/`ffprobe` and `resources/ffmpeg` next to the
 debug binary in that directory, so the dev app has the same sidecars as before.
 
+## Video turns black after seeking on Windows
+
+WebView2 (Chromium) can promote the `<video>` element to a DirectComposition
+overlay when JASSUB attaches its WebGL canvas. After a seek the overlay may stay
+black while the audio and timeline continue; screenshots taken through DevTools
+often still show the last frame because they read the compositor rather than the
+overlay. See [ThaUnknown/jassub#70](https://github.com/ThaUnknown/jassub/issues/70).
+
+The player root carries `filter: opacity(0.999)`. That near-identity filter keeps
+the video and JASSUB canvas on the normal compositor path without changing
+appearance, opacity, or hit testing. Do not remove it as a no-op optimization:
+without it the same file can play correctly in Firefox and turn black in WebView2
+after the first seek.
+
 ## Checking the release artifact
 
 ```bash
