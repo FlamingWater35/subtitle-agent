@@ -23,6 +23,9 @@ assistant that can only see text. Subtitle Agent keeps both in one workspace:
   through the sanitizer, creates a checkpoint, and can be reviewed line by line.
 - **Everything local.** Media, fonts, source novels, projects, and keys stay on the
   machine. There is no account, cloud project, or telemetry.
+- **Finishing is part of editing.** Import an embedded subtitle track, edit it, add or
+  drop font attachments, and write a new MKV (softsub) or MP4 (burned in) without a
+  separate muxing tool.
 
 The Vite app runs today in a browser with the reference web adapter. The Tauri v2 host
 adds native dialogs, an OS keyring, a tokenized loopback media server, FFmpeg frame
@@ -79,7 +82,8 @@ Cargo build is clean.
    vision-capable.
 4. Use a template or ask for a concrete change. The agent can query pages of lines,
    shift timing, inspect contact sheets, request a high-resolution frame, burn in the
-   current ASS for verification, edit batches, and manage glossary entries and styles.
+   current ASS for verification, edit batches, manage glossary entries and styles, and
+   inspect or load embedded subtitle tracks before preparing a final-video export.
 
 The demo project ships with two agent-touched sign lines so **Review 2 changes** and the
 Diff inspector are available without a key. Provider calls are the only network requests
@@ -122,6 +126,10 @@ The React tree never imports `@tauri-apps/api`, calls FFmpeg, or touches a provi
   transcoded when the video codec itself is not WebView-safe. The UI shows a
   “Building a seekable playback proxy…” state; repeated opens reuse the cache and the
   cache is pruned to 1.5 GB.
+- The export dialog reads absolute stream indexes with ffprobe, can replace or retain
+  embedded subtitle tracks, extracts font attachments for preview, and muxes the edited
+  ASS plus selected fonts into MKV. Burn-in renders through libass to MP4. See
+  [docs/MEDIA_EXPORT.md](docs/MEDIA_EXPORT.md).
 - Settings → Media engine shows the active binary, source, and version, checks a signed
   manifest, and installs a managed update atomically with SHA-256 verification.
 
@@ -150,7 +158,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - Playwright covers launcher → demo → libass canvas → line edit/undo/redo → export →
   settings → transport/keyboard focus → dragged `\pos` handle → dropped ASS import.
 - Rust tests cover HTTP Range parsing, playback codec policy, FFmpeg manifest
-  checksums/versions, and SQLite FTS search. `cargo check` verifies every command.
+  checksums/versions, embedded stream parsing, font extraction, softsub muxing, burn-in,
+  and SQLite FTS search. `cargo check` verifies every command.
 - `tests/architecture.test.ts` fails if core/agent code imports DOM, Node, or Tauri, or if
   React reaches around the ports.
 
@@ -183,7 +192,8 @@ This is the initial vertical slice, and it is deliberately honest about its edge
   `\pos` handles, structured karaoke timing, vector drawing inspection/scaling with
   draggable path points, agent-drawn ASS shapes and effect tags, a system + Google Fonts
   picker backed by full TTFs, a lazy browser `ffmpeg.wasm` remuxer, and a deterministic
-  desktop startup path with a writable WebView2 data directory.
+  desktop startup path with a writable WebView2 data directory, embedded track import,
+  selective subtitle/attachment retention, and final-video export with font attachments.
 - Still open: automatic silencedetect-based timing suggestions and signed installers
   (a certificate is required).
 

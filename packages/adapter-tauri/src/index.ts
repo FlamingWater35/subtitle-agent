@@ -50,6 +50,7 @@ export function createTauriPlatform(options: TauriPlatformOptions = {}): Platfor
       supportsNativeMedia: true,
       supportsBurnIn: true,
       supportsSystemFonts: true,
+      supportsVideoExport: true,
     },
   };
 }

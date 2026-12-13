@@ -7,6 +7,7 @@ mod fonts;
 mod logging;
 mod media;
 mod media_server;
+mod media_tracks;
 mod rag;
 mod rag_commands;
 mod secrets;
@@ -95,6 +96,10 @@ pub fn run() {
             media::extract_waveform,
             media::burn_in_frame,
             media::sample_color,
+            media_tracks::media_inspect_streams,
+            media_tracks::media_extract_subtitle,
+            media_tracks::media_extract_fonts,
+            media_tracks::media_export_video,
             fonts::list_system_fonts,
             fonts::resolve_font,
             fonts::resolve_fonts,

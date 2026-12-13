@@ -38,6 +38,10 @@ const TOOL_LABELS: Record<string, string> = {
   search_source_material: 'Searched source material',
   manage_ass_styles: 'Managed ASS styles',
   apply_ass_typesetting: 'Applied typesetting',
+  draw_ass_shape: 'Drew ASS shape',
+  inspect_media_streams: 'Inspected embedded streams',
+  load_embedded_subtitle: 'Loaded embedded subtitle',
+  open_video_export: 'Prepared video export',
   create_checkpoint: 'Created checkpoint',
 };
 
@@ -192,6 +196,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       createCheckpoint: async (label) => {
         const checkpoint = useProjectStore.getState().createCheckpoint(label);
         return { id: checkpoint.id, label: checkpoint.label };
+      },
+      loadEmbeddedSubtitle: async (streamIndex) => {
+        const result = await useProjectStore.getState().openEmbeddedSubtitle(streamIndex);
+        if (!result) throw new Error('The embedded subtitle track could not be loaded.');
+        return result;
+      },
+      openVideoExport: async (preset) => {
+        useUiStore.getState().openVideoExport(preset);
       },
     };
 

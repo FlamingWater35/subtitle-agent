@@ -37,6 +37,7 @@ fn filter_for(kind: &str) -> (&'static str, Vec<&'static str>) {
     match kind {
         "video" => ("Video", vec!["mp4", "mkv", "webm", "mov", "m4v", "avi"]),
         "subtitle" => ("Subtitles", vec!["ass", "ssa", "srt", "vtt"]),
+        "font" => ("Fonts", vec!["ttf", "otf", "ttc", "woff", "woff2"]),
         "source" => (
             "Source material",
             vec!["txt", "md", "markdown", "epub", "pdf"],

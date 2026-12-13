@@ -13,6 +13,7 @@ interface FontState {
   loading: Record<string, boolean>;
   errors: Record<string, string>;
   ensure(family: string, platform: PlatformPorts): Promise<LoadedFont | null>;
+  addEmbedded(name: string, bytes: Uint8Array): void;
 }
 
 const pending = new Map<string, Promise<LoadedFont | null>>();
@@ -114,6 +115,19 @@ export const useFontStore = create<FontState>((set, get) => ({
       });
     pending.set(family, promise);
     return promise;
+  },
+  addEmbedded(name, bytes) {
+    const family = name.replace(/\.(ttf|otf|ttc|woff2?)$/i, '').trim() || name;
+    set((state) => {
+      if (state.fonts[family]) return state;
+      installBrowserFont(family, bytes);
+      return {
+        fonts: {
+          ...state.fonts,
+          [family]: { family, bytes, source: 'embedded' },
+        },
+      };
+    });
   },
 }));
 

@@ -44,6 +44,12 @@ test.describe('launcher and demo workspace', () => {
     await page.getByRole('button', { name: /^Export$/ }).click();
     await expect(page.getByRole('heading', { name: 'Export subtitles' })).toBeVisible();
     await expect(page.locator('.modal')).toContainText('UTF-8');
+    await page.getByRole('button', { name: /Video \+ subtitles/ }).click();
+    await expect(page.getByRole('heading', { name: 'Export video with subtitles' })).toBeVisible();
+    await expect(page.getByText('No source video is linked', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Export MKV/ })).toBeDisabled();
+    await page.getByRole('button', { name: /Subtitle file/ }).click();
+    await expect(page.getByRole('heading', { name: 'Export subtitles' })).toBeVisible();
     await page.getByRole('button', { name: /^Cancel$/ }).click();
 
     await page.locator('.topbar .icon-btn[aria-label="Settings"]').click();

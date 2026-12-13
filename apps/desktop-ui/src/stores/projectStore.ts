@@ -33,6 +33,7 @@ import { chunkExtractedDocument, summarizeChunks, type EditsResult } from '@subt
 import { createDemoProject, DEMO_DURATION_MS, DEMO_RECENT, demoWaveform } from '../lib/demo.js';
 import { useUiStore } from './uiStore.js';
 import { usePlaybackStore } from './playbackStore.js';
+import { useFontStore } from './fontStore.js';
 
 const DRAFT_KEY = 'subtitle-agent:draft:v1';
 
@@ -53,6 +54,7 @@ interface PersistedProject {
   glossary: GlossaryEntry[];
   media: MediaMetadata | null;
   touched: Record<string, AgentTouch>;
+  embeddedSubtitleIndex?: number | null;
   savedAt: number;
 }
 
@@ -67,6 +69,8 @@ interface ProjectState {
   subtitleName: string;
   media: MediaMetadata | null;
   mediaFile: FileRef | null;
+  /** Set when the current document was loaded from an embedded video track. */
+  embeddedSubtitleIndex: number | null;
   playbackUrl: string;
   document: SubtitleDocument;
   glossary: GlossaryEntry[];
@@ -90,6 +94,9 @@ interface ProjectState {
   openVideoFromRef(file: FileRef): Promise<void>;
   importSubtitle(): Promise<void>;
   importSubtitleFromRef(file: FileRef, silent: boolean): Promise<void>;
+  openEmbeddedSubtitle(
+    streamIndex: number,
+  ): Promise<{ lineCount: number; format: string } | null>;
   resumeDraft(): Promise<void>;
   hasDraft(): boolean;
   saveProject(): Promise<void>;
@@ -176,6 +183,7 @@ function persistDraftFrom(state: ProjectState): void {
       glossary: state.glossary,
       media: state.media,
       touched: state.touched,
+      embeddedSubtitleIndex: state.embeddedSubtitleIndex,
       savedAt: Date.now(),
     };
     localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
@@ -205,6 +213,19 @@ function issueSummary(issues: ParseIssue[]): string | null {
   if (issues.length === 0) return null;
   const first = issues[0]!;
   return `${first.message}${issues.length > 1 ? ` (+${issues.length - 1} more)` : ''}`;
+}
+
+async function registerVideoFonts(
+  platform: PlatformPorts,
+  file: FileRef,
+): Promise<void> {
+  if (!platform.media.extractFontAttachments) return;
+  try {
+    const fonts = await platform.media.extractFontAttachments(file);
+    for (const font of fonts) useFontStore.getState().addEmbedded(font.name, font.bytes);
+  } catch {
+    // Font attachments are an enhancement; malformed ones must not block playback.
+  }
 }
 
 export const useProjectStore = create<ProjectState>((set, get) => {
@@ -255,6 +276,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     subtitleName: 'untitled.ass',
     media: null,
     mediaFile: null,
+    embeddedSubtitleIndex: null,
     playbackUrl: '',
     document: createEmptyDocument('ass'),
     glossary: [],
@@ -300,6 +322,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         subtitleName: demo.subtitleName,
         media: demo.media,
         mediaFile: null,
+        embeddedSubtitleIndex: null,
         playbackUrl: '',
         document: demo.document,
         glossary: demo.glossary,
@@ -351,6 +374,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       set({ busy: true, busyLabel: 'Preparing playback…' });
       try {
         const metadata = await platform.media.probe(file);
+        await registerVideoFonts(platform, file);
         if (metadata.needsProxyRemux) {
           set({ busyLabel: 'Building a seekable playback proxy…' });
         }
@@ -373,6 +397,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           subtitleName: `${title.replace(/\s+/g, '-').toLowerCase()}.ass`,
           media: { ...metadata, playbackUrl: source.url },
           mediaFile: file,
+          embeddedSubtitleIndex: null,
           playbackUrl: source.url,
           document,
           glossary: [],
@@ -457,6 +482,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           loaded: true,
           projectName,
           subtitleName: file.name,
+          embeddedSubtitleIndex: null,
           document,
           selectedIds: [],
           activeId: null,
@@ -485,6 +511,73 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       }
     },
 
+    async openEmbeddedSubtitle(streamIndex) {
+      const { platform, mediaFile } = get();
+      if (!platform?.media.extractSubtitleTrack) {
+        toast('Embedded tracks need the desktop app', 'This host cannot read streams inside the video.', 'warning');
+        return null;
+      }
+      if (!mediaFile) {
+        toast('Open a video first', 'Load the source video, then choose an embedded subtitle track.', 'warning');
+        return null;
+      }
+      set({ busy: true, busyLabel: 'Extracting subtitle track…' });
+      try {
+        const extracted = await platform.media.extractSubtitleTrack(mediaFile, streamIndex);
+        await registerVideoFonts(platform, mediaFile);
+        if (extracted.format !== 'ass' && extracted.format !== 'srt') {
+          throw new Error(`The ${extracted.format} subtitle format is not editable in this build.`);
+        }
+        const parsed =
+          extracted.format === 'ass' ? parseAss(extracted.text) : parseSrt(extracted.text);
+        if (parsed.issues.some((issue) => issue.severity === 'error')) {
+          throw new Error(issueSummary(parsed.issues) ?? 'The embedded subtitle track could not be parsed.');
+        }
+        const state = get();
+        const checkpoint = makeCheckpoint(
+          state.document,
+          state.glossary,
+          'Before loading embedded track',
+          'agent_auto',
+        );
+        history = new EditHistory();
+        const base = state.fileName.replace(/\.[^.]+$/, '') || 'subtitles';
+        set({
+          busy: false,
+          busyLabel: null,
+          loaded: true,
+          document: parsed.value,
+          subtitleName: `${base}-track-${streamIndex}.${extracted.format}`,
+          embeddedSubtitleIndex: streamIndex,
+          checkpoints: [checkpoint, ...state.checkpoints],
+          selectedIds: [],
+          activeId: null,
+          dirty: true,
+          saveState: 'idle',
+          ...resetHistory(get()),
+        });
+        usePlaybackStore.getState().setDuration(
+          Math.max(durationOf(parsed.value), state.media?.durationMs ?? 0),
+        );
+        scheduleDraft(get);
+        const warning = extracted.warnings[0] ?? parsed.issues[0]?.message;
+        toast(
+          'Embedded track loaded',
+          `${parsed.value.events.length} lines · ${extracted.encoding}${warning ? ` · ${warning}` : ''}`,
+          warning ? 'warning' : 'success',
+        );
+        return { lineCount: parsed.value.events.length, format: extracted.format };
+      } catch (error) {
+        set({ busy: false, busyLabel: null });
+        toast(
+          'Could not load that subtitle track',
+          error instanceof Error ? error.message : String(error),
+          'error',
+        );
+        return null;
+      }
+    },
+
     async resumeDraft() {
       const draft = readDraft();
       if (!draft) {
@@ -502,6 +595,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         subtitleName: draft.subtitleName,
         media,
         mediaFile: null,
+        embeddedSubtitleIndex: draft.embeddedSubtitleIndex ?? null,
         playbackUrl: '',
         document: draft.document,
         glossary: draft.glossary ?? [],
@@ -541,6 +635,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           glossary,
           media,
           touched: get().touched,
+          embeddedSubtitleIndex: get().embeddedSubtitleIndex,
           savedAt: Date.now(),
         };
         const result = await platform.files.saveProject(get().projectName, JSON.stringify(payload, null, 2));
@@ -583,6 +678,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           subtitleName: parsed.subtitleName,
           media: parsed.media ? { ...parsed.media, playbackUrl: '' } : null,
           mediaFile: null,
+          embeddedSubtitleIndex: parsed.embeddedSubtitleIndex ?? null,
           playbackUrl: '',
           document: parsed.document,
           glossary: parsed.glossary ?? [],
@@ -950,6 +1046,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         subtitleName: 'untitled.ass',
         media: null,
         mediaFile: null,
+        embeddedSubtitleIndex: null,
         playbackUrl: '',
         document: createEmptyDocument('ass'),
         glossary: [],

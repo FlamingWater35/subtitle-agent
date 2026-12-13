@@ -150,13 +150,15 @@ fn choose(app: &AppHandle, data_dir: &Path) -> Tools {
         managed_dir.join(exe_name("ffprobe")),
         "managed",
     ));
-    if let (Ok(ffmpeg), Ok(ffprobe)) = (
-        std::env::var("FFMPEG_PATH"),
-        std::env::var("FFPROBE_PATH"),
-    ) {
+    if let (Ok(ffmpeg), Ok(ffprobe)) = (std::env::var("FFMPEG_PATH"), std::env::var("FFPROBE_PATH"))
+    {
         candidates.push((PathBuf::from(ffmpeg), PathBuf::from(ffprobe), "env"));
     } else if let Ok(ffmpeg) = std::env::var("FFMPEG_PATH") {
-        candidates.push((PathBuf::from(ffmpeg), PathBuf::from(exe_name("ffprobe")), "env"));
+        candidates.push((
+            PathBuf::from(ffmpeg),
+            PathBuf::from(exe_name("ffprobe")),
+            "env",
+        ));
     }
     if let (Ok(ffmpeg), Ok(ffprobe)) = (
         app.path().resolve_external_bin("ffmpeg"),
@@ -205,11 +207,27 @@ fn current() -> Tools {
     TOOLS
         .get()
         .and_then(|lock| lock.read().ok().map(|guard| guard.clone()))
-        .unwrap_or_else(|| Tools {
-            ffmpeg: PathBuf::from("ffmpeg"),
-            ffprobe: PathBuf::from("ffprobe"),
-            source: "system",
-            managed_dir: PathBuf::from("bin"),
+        .unwrap_or_else(|| {
+            if let (Ok(ffmpeg), Ok(ffprobe)) =
+                (std::env::var("FFMPEG_PATH"), std::env::var("FFPROBE_PATH"))
+            {
+                let ffmpeg = PathBuf::from(ffmpeg);
+                let ffprobe = PathBuf::from(ffprobe);
+                if ffmpeg.is_file() && ffprobe.is_file() {
+                    return Tools {
+                        ffmpeg,
+                        ffprobe,
+                        source: "env",
+                        managed_dir: PathBuf::from("bin"),
+                    };
+                }
+            }
+            Tools {
+                ffmpeg: PathBuf::from("ffmpeg"),
+                ffprobe: PathBuf::from("ffprobe"),
+                source: "system",
+                managed_dir: PathBuf::from("bin"),
+            }
         })
 }
 
@@ -317,9 +335,10 @@ fn update_for<'a>(
     manifest: &'a UpdateManifest,
     platform: &str,
 ) -> anyhow::Result<&'a PlatformUpdate> {
-    manifest.platforms.get(platform).ok_or_else(|| {
-        anyhow::anyhow!("This manifest does not include a build for {platform}.")
-    })
+    manifest
+        .platforms
+        .get(platform)
+        .ok_or_else(|| anyhow::anyhow!("This manifest does not include a build for {platform}."))
 }
 
 pub async fn check_update(
@@ -524,7 +543,10 @@ mod tests {
         };
         let client = reqwest::Client::new();
         download(&client, &spec, &destination).await.unwrap();
-        assert_eq!(tokio::fs::read(&destination).await.unwrap(), b"media-engine");
+        assert_eq!(
+            tokio::fs::read(&destination).await.unwrap(),
+            b"media-engine"
+        );
         let _ = tokio::fs::remove_file(source).await;
         let _ = tokio::fs::remove_file(destination).await;
     }
@@ -548,14 +570,19 @@ mod tests {
     #[test]
     fn version_display_strips_the_build_suffix() {
         assert_eq!(
-            short_version("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026"),
+            short_version(
+                "ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026"
+            ),
             "9.1"
         );
         assert_eq!(
             short_version("ffmpeg version n9.1-34-g0cad0744d7 Copyright (c) 2000-2026"),
             "9.1"
         );
-        assert_eq!(short_version("ffmpeg version N-129876-gaf226e2171"), "129876");
+        assert_eq!(
+            short_version("ffmpeg version N-129876-gaf226e2171"),
+            "129876"
+        );
         assert_eq!(short_version("9.1-test"), "9.1");
         assert_eq!(short_version("7.0.2"), "7.0.2");
     }

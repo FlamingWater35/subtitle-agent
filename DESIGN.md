@@ -137,7 +137,9 @@ Retries: 429/5xx/network with exponential backoff and jitter, max 4, abort-aware
 
 All modes: `get_project_overview`, `inspect_video_range`, `inspect_frame`,
 `query_subtitles`, `batch_edit_subtitles`, `shift_timing`, `glossary_lookup`,
-`glossary_upsert`, `search_source_material` (only when sources exist), `create_checkpoint`.
+`glossary_upsert`, `search_source_material` (only when sources exist),
+`inspect_media_streams`, `load_embedded_subtitle`, `open_video_export`,
+`create_checkpoint`.
 
 ASS only: `manage_ass_styles`, `apply_ass_typesetting`, `draw_ass_shape`.
 
@@ -160,6 +162,19 @@ for user approval.
 
 The demo/web adapter implements frame extraction with `<video>` + canvas; it cannot burn
 in ASS, so verification is labeled "preview approximation" in web mode.
+
+### 4.4 Finishing and embedded tracks
+
+Video finishing is a user-confirmed command, not an agent write. `inspect_media_streams`
+reads absolute ffprobe indexes; `load_embedded_subtitle` checkpoints and replaces the
+document (image tracks are rejected); `open_video_export` prepares a review dialog. The
+save dialog and FFmpeg mux live behind `MediaEnginePort` in the Rust host.
+
+Softsub export stream-copies into MKV, can replace or retain individual subtitle tracks,
+and writes selected fonts as `-attach` attachments. Burn-in renders ASS through libass
+to H.264 MP4 and copies fonts into a temporary `fonts/` directory. Filter paths are
+relative to the work directory so Windows drive colons never become filter separators.
+See [docs/MEDIA_EXPORT.md](docs/MEDIA_EXPORT.md).
 
 ## 5. UI and interaction design
 

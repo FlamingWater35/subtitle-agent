@@ -82,6 +82,88 @@ export interface MediaEngineUpdateCheck {
   downloadBytes: number;
 }
 
+export type MediaStreamKind = 'video' | 'audio' | 'subtitle' | 'attachment' | 'data';
+
+export interface MediaStreamInfo {
+  /** Absolute stream index in the container, as reported by ffprobe. */
+  index: number;
+  kind: MediaStreamKind;
+  codec: string;
+  language: string | null;
+  title: string | null;
+  default: boolean;
+  forced: boolean;
+  width: number | null;
+  height: number | null;
+  channels: number | null;
+  /** Attachment filename, when the stream is a font or other file. */
+  fileName: string | null;
+  mimeType: string | null;
+}
+
+export interface MediaStreams {
+  container: string;
+  durationMs: number;
+  streams: MediaStreamInfo[];
+}
+
+export interface EmbeddedSubtitle {
+  stream: MediaStreamInfo;
+  text: string;
+  format: 'ass' | 'ssa' | 'srt' | 'vtt' | 'unknown';
+  encoding: string;
+  warnings: string[];
+}
+
+export interface EmbeddedFontPayload {
+  name: string;
+  bytes: Uint8Array;
+}
+
+export interface FontAttachment {
+  /** Original attachment/file name, e.g. `FOT-Rodin Pro M.otf`. */
+  name: string;
+  /** Desktop path or web FileRef supplied by the user. */
+  file?: FileRef | null;
+  /** Native font path from the system resolver or a picked file. */
+  path?: string | null;
+  /** Raw bytes from a downloaded Google Font. */
+  bytes?: Uint8Array;
+  source: 'embedded' | 'file' | 'google';
+}
+
+export interface VideoExportRequest {
+  file: FileRef;
+  subtitleText: string;
+  subtitleFormat: 'ass' | 'srt';
+  title: string;
+  /** Soft subtitles preserve styling and are stream-copied; burn-in re-encodes. */
+  mode: 'softsub' | 'burn-in';
+  container: 'mkv' | 'mp4';
+  suggestedName: string;
+  /** Replace this embedded subtitle stream instead of keeping it and adding another. */
+  replaceSubtitleIndex?: number | null;
+  keepExistingSubtitles: boolean;
+  keepExistingAttachments: boolean;
+  /** When set, only these embedded subtitle streams are retained. */
+  subtitleStreamIndices?: number[] | null;
+  /** When set, only these embedded attachment streams are retained. */
+  attachmentStreamIndices?: number[] | null;
+  /** ISO 639-2 language tag written on the new subtitle track, e.g. `eng`. */
+  subtitleLanguage?: string | null;
+  fonts: FontAttachment[];
+  audioStreamIndex?: number | null;
+}
+
+export interface VideoExportResult {
+  saved: boolean;
+  name: string;
+  path: string | null;
+  bytes: number;
+  mode: 'softsub' | 'burn-in';
+  warnings: string[];
+}
+
 /**
  * Media is intentionally coarse-grained: the UI asks for a playback URL, frames, or
  * a composite sheet, and each adapter chooses the best native implementation.
@@ -100,4 +182,12 @@ export interface MediaEnginePort {
   mediaEngineStatus?(): Promise<MediaEngineStatus>;
   checkMediaEngineUpdate?(manifestSource: string): Promise<MediaEngineUpdateCheck>;
   installMediaEngineUpdate?(manifestSource: string): Promise<MediaEngineStatus>;
+  /** Lists embedded tracks and attachments. Desktop uses ffprobe; web returns browser metadata. */
+  inspectStreams?(file: FileRef): Promise<MediaStreams>;
+  /** Extracts one embedded text subtitle track, converting text codecs to ASS/SRT/VTT. */
+  extractSubtitleTrack?(file: FileRef, streamIndex: number): Promise<EmbeddedSubtitle>;
+  /** Extracts font attachments so libass can preview a subtitle track losslessly. */
+  extractFontAttachments?(file: FileRef): Promise<EmbeddedFontPayload[]>;
+  /** Muxes the edited document and font attachments into a new video file. Desktop only. */
+  exportVideo?(request: VideoExportRequest): Promise<VideoExportResult>;
 }

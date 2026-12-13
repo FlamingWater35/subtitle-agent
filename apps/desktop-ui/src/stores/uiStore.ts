@@ -5,6 +5,12 @@ export type InspectorTab = 'line' | 'style' | 'diff';
 export type Dialog = 'settings' | 'export' | 'history' | null;
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
+export interface VideoExportPreset {
+  mode: 'softsub' | 'burn-in';
+  replaceSubtitleIndex?: number | null;
+  fontFamilies?: string[];
+}
+
 export interface ToastInput {
   title: string;
   message?: string;
@@ -24,9 +30,11 @@ interface UiState {
   dockTab: DockTab;
   inspectorTab: InspectorTab;
   settingsPresetHint: string | null;
+  videoExportPreset: VideoExportPreset | null;
   toasts: ToastItem[];
   promptFocusToken: number;
   openDialog(dialog: Exclude<Dialog, null>, presetHint?: string): void;
+  openVideoExport(preset: VideoExportPreset): void;
   closeDialog(): void;
   setDockTab(tab: DockTab): void;
   setInspectorTab(tab: InspectorTab): void;
@@ -46,11 +54,16 @@ export const useUiStore = create<UiState>((set, get) => ({
   dockTab: 'agent',
   inspectorTab: 'line',
   settingsPresetHint: null,
+  videoExportPreset: null,
   toasts: [],
   promptFocusToken: 0,
 
   openDialog(dialog, presetHint) {
-    set({ dialog, settingsPresetHint: presetHint ?? null });
+    set({ dialog, settingsPresetHint: presetHint ?? null, videoExportPreset: null });
+  },
+
+  openVideoExport(preset) {
+    set({ dialog: 'export', videoExportPreset: preset });
   },
 
   closeDialog() {

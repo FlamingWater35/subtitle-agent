@@ -6,13 +6,26 @@ import type {
   FrameExtractionRequest,
   FrameImage,
   FrameProbeResult,
+  EmbeddedSubtitle,
+  EmbeddedFontPayload,
+  MediaStreams,
   MediaEnginePort,
   MediaEngineStatus,
   MediaEngineUpdateCheck,
   PlaybackSource,
   SceneAnalysis,
+  VideoExportRequest,
+  VideoExportResult,
 } from '@subtitle-agent/platform-ports';
 import type { MediaMetadata } from '@subtitle-agent/core-domain';
+
+function base64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
 
 export class TauriMediaEngine implements MediaEnginePort {
   async probe(file: FileRef): Promise<MediaMetadata> {
@@ -44,6 +57,50 @@ export class TauriMediaEngine implements MediaEnginePort {
 
   async installMediaEngineUpdate(manifestSource: string): Promise<MediaEngineStatus> {
     return invoke<MediaEngineStatus>('media_engine_install_update', { manifestSource });
+  }
+
+  async inspectStreams(file: FileRef): Promise<MediaStreams> {
+    return invoke<MediaStreams>('media_inspect_streams', { ref: file.ref });
+  }
+
+  async extractSubtitleTrack(file: FileRef, streamIndex: number): Promise<EmbeddedSubtitle> {
+    return invoke<EmbeddedSubtitle>('media_extract_subtitle', {
+      ref: file.ref,
+      streamIndex,
+    });
+  }
+
+  async extractFontAttachments(file: FileRef): Promise<EmbeddedFontPayload[]> {
+    const fonts = await invoke<Array<{ name: string; bytes: number[] }>>('media_extract_fonts', {
+      ref: file.ref,
+    });
+    return fonts.map((font) => ({ name: font.name, bytes: new Uint8Array(font.bytes) }));
+  }
+
+  async exportVideo(request: VideoExportRequest): Promise<VideoExportResult> {
+    return invoke<VideoExportResult>('media_export_video', {
+      ref: request.file.ref,
+      request: {
+        subtitleText: request.subtitleText,
+        subtitleFormat: request.subtitleFormat,
+        title: request.title,
+        mode: request.mode,
+        container: request.container,
+        suggestedName: request.suggestedName,
+        replaceSubtitleIndex: request.replaceSubtitleIndex ?? null,
+        keepExistingSubtitles: request.keepExistingSubtitles,
+        keepExistingAttachments: request.keepExistingAttachments,
+        subtitleStreamIndices: request.subtitleStreamIndices ?? null,
+        attachmentStreamIndices: request.attachmentStreamIndices ?? null,
+        subtitleLanguage: request.subtitleLanguage ?? null,
+        audioStreamIndex: request.audioStreamIndex ?? null,
+        fonts: request.fonts.map((font) => ({
+          name: font.name,
+          path: font.file?.path ?? font.path ?? null,
+          bytesBase64: font.bytes ? base64(font.bytes) : null,
+        })),
+      },
+    });
   }
 
   async extractFrames(request: FrameExtractionRequest): Promise<FrameImage[]> {

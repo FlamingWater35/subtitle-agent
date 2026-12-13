@@ -1,0 +1,98 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FileRef, PlatformPorts } from '@subtitle-agent/platform-ports';
+import { useProjectStore } from './projectStore.js';
+
+const video: FileRef = {
+  ref: 'video-1',
+  name: 'episode-01.mkv',
+  path: 'C:\\media\\episode-01.mkv',
+  size: 1024,
+  mimeType: 'video/x-matroska',
+  lastModified: 1,
+};
+
+const ass = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Embedded line
+`;
+
+function platformWith(extract = vi.fn()): PlatformPorts {
+  return {
+    media: {
+      extractSubtitleTrack: extract.mockResolvedValue({
+        stream: {
+          index: 3,
+          kind: 'subtitle',
+          codec: 'ass',
+          language: 'eng',
+          title: null,
+          default: false,
+          forced: false,
+          width: null,
+          height: null,
+          channels: null,
+          fileName: null,
+          mimeType: null,
+        },
+        text: ass,
+        format: 'ass',
+        encoding: 'UTF-8',
+        warnings: [],
+      }),
+    },
+  } as unknown as PlatformPorts;
+}
+
+afterEach(() => {
+  useProjectStore.setState({
+    platform: null,
+    mediaFile: null,
+    fileName: '',
+    subtitleName: 'untitled.ass',
+    embeddedSubtitleIndex: null,
+    checkpoints: [],
+    busy: false,
+    busyLabel: null,
+  });
+});
+
+describe('embedded subtitle loading', () => {
+  it('parses the selected track and keeps a checkpoint of the previous document', async () => {
+    const previous = useProjectStore.getState().document;
+    const extract = vi.fn();
+    useProjectStore.setState({
+      platform: platformWith(extract),
+      mediaFile: video,
+      fileName: 'episode-01.mkv',
+    });
+
+    const result = await useProjectStore.getState().openEmbeddedSubtitle(3);
+
+    expect(extract).toHaveBeenCalledWith(video, 3);
+    expect(result).toEqual({ lineCount: 1, format: 'ass' });
+    expect(useProjectStore.getState().document).not.toBe(previous);
+    expect(useProjectStore.getState().document.events[0]?.rawText).toBe('Embedded line');
+    expect(useProjectStore.getState().embeddedSubtitleIndex).toBe(3);
+    expect(useProjectStore.getState().checkpoints[0]?.label).toBe('Before loading embedded track');
+    expect(useProjectStore.getState().checkpoints[0]?.documentSnapshot).toEqual(previous);
+  });
+
+  it('returns null and leaves the document when no video is linked', async () => {
+    const before = useProjectStore.getState().document;
+    useProjectStore.setState({ platform: platformWith(), mediaFile: null });
+
+    const result = await useProjectStore.getState().openEmbeddedSubtitle(4);
+
+    expect(result).toBeNull();
+    expect(useProjectStore.getState().document).toBe(before);
+  });
+});

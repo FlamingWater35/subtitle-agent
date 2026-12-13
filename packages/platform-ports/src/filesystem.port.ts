@@ -42,6 +42,8 @@ export interface SaveTextOptions {
 export interface FileSystemPort {
   pickVideo(): Promise<FileRef | null>;
   pickSubtitles(): Promise<FileRef | null>;
+  /** Font files that can be attached to an exported Matroska container. */
+  pickFonts(): Promise<FileRef[]>;
   pickSourceDocuments(): Promise<FileRef[]>;
   openRecent(project: RecentProject): Promise<FileRef | null>;
   /** Creates a project file reference from an already-open native path (desktop only). */

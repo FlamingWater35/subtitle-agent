@@ -99,6 +99,8 @@ either a component test or an e2e assertion. Rust changes additionally require
   Never download an update without a full SHA-256 and size check.
 - Playback proxies live under the app cache and are disposable. Never write a proxy next
   to the source media or into the bundle.
+- Final-video exports are user-confirmed: the save dialog chooses the path, the source
+  file is never overwritten, and agents may prepare an export plan but never write media.
 - Web media is processed in the tab. The ffmpeg.wasm core may be fetched from the pinned
   CDN or a same-origin copy; never upload source media to a relay or logging service.
 - The desktop window is created in Rust setup with an explicit WebView2 data directory.

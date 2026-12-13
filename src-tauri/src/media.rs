@@ -133,7 +133,7 @@ pub(crate) fn command_for(program: &Path) -> Command {
     command
 }
 
-fn probe_json(path: &Path) -> anyhow::Result<serde_json::Value> {
+pub(crate) fn probe_json(path: &Path) -> anyhow::Result<serde_json::Value> {
     let output = command_for(&ffprobe())
         .args([
             "-v",
@@ -298,9 +298,8 @@ pub async fn media_prepare_playback(
         .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|value| value.as_millis())
         .unwrap_or_default();
-    let digest = Sha256::digest(
-        format!("{}:{}:{modified}", path.display(), metadata.len()).as_bytes(),
-    );
+    let digest =
+        Sha256::digest(format!("{}:{}:{modified}", path.display(), metadata.len()).as_bytes());
     let key = format!("{:x}", digest);
     let proxy_dir = cache_dir.join("proxy");
     std::fs::create_dir_all(&proxy_dir).map_err(|error| error.to_string())?;
@@ -322,14 +321,7 @@ pub async fn media_prepare_playback(
                 command.args(["-c:v", "copy"]);
             } else {
                 command.args([
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "20",
-                    "-pix_fmt",
-                    "yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                 ]);
             }
             if audio_copy {
@@ -345,8 +337,18 @@ pub async fn media_prepare_playback(
             if !output.status.success() {
                 let _ = std::fs::remove_file(&target);
                 let detail = String::from_utf8_lossy(&output.stderr);
-                let tail: String = detail.chars().rev().take(600).collect::<String>().chars().rev().collect();
-                anyhow::bail!("FFmpeg could not prepare this file for playback: {}", tail.trim());
+                let tail: String = detail
+                    .chars()
+                    .rev()
+                    .take(600)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                anyhow::bail!(
+                    "FFmpeg could not prepare this file for playback: {}",
+                    tail.trim()
+                );
             }
             Ok(())
         })
@@ -427,7 +429,8 @@ pub fn media_probe(state: State<'_, AppState>, r#ref: String) -> Result<MediaMet
     let pixel_format = video
         .map(|value| string(value, "pix_fmt"))
         .unwrap_or_default();
-    let needs_proxy_remux = !webview_playable(&extension, &video_codec, &audio_codec, &pixel_format);
+    let needs_proxy_remux =
+        !webview_playable(&extension, &video_codec, &audio_codec, &pixel_format);
 
     Ok(MediaMetadata {
         source_uri: path.to_string_lossy().to_string(),
@@ -479,9 +482,30 @@ fn subtitle_filter(
         if let Some(ass) = &request.ass_text {
             let path = work_dir.join(format!("burn-{}.ass", uuid::Uuid::new_v4()));
             std::fs::write(&path, ass)?;
-            let mut value = format!("ass={}", path.to_string_lossy().replace('\\', "/"));
+            // extract_single runs FFmpeg with work_dir as cwd; a relative filename
+            // avoids a Windows drive colon being parsed as a filter option separator.
+            let file_name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("burn.ass");
+            let mut value = format!("ass={file_name}");
             if let Some(fonts) = &request.fonts_dir {
-                value.push_str(&format!(":fontsdir={}", fonts.replace('\\', "/")));
+                // Prefer a path relative to the working directory. If the font
+                // directory is outside it, escape the Windows drive colon so the
+                // filter parser does not read it as another option.
+                let fonts = Path::new(fonts);
+                let relative = fonts.strip_prefix(work_dir).ok();
+                let directory = relative
+                    .map(|value| value.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|| {
+                        fonts
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                            .replace(':', "\\:")
+                    });
+                if !directory.is_empty() {
+                    value.push_str(&format!(":fontsdir={directory}"));
+                }
             }
             filters.push(value);
             ass_path = Some(path);
@@ -523,6 +547,7 @@ fn extract_single(
     args.push("-y".into());
     args.push(output_path.to_string_lossy().to_string());
     let output = command_for(&ffmpeg())
+        .current_dir(work_dir)
         .args(&args)
         .output()
         .map_err(|error| anyhow::anyhow!("FFmpeg is not available ({error})."))?;

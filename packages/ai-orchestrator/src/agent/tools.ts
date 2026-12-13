@@ -67,6 +67,12 @@ export interface AgentToolContext {
     preferredStyle?: string;
   }>): Promise<GlossaryWriteResult>;
   createCheckpoint(label: string): Promise<{ id: string; label: string }>;
+  loadEmbeddedSubtitle?(streamIndex: number): Promise<{ lineCount: number; format: string }>;
+  openVideoExport?(preset: {
+    mode: 'softsub' | 'burn-in';
+    replaceSubtitleIndex?: number | null;
+    fontFamilies?: string[];
+  }): Promise<void>;
   requestFrameApproval?(summary: string): Promise<boolean>;
 }
 
@@ -806,6 +812,92 @@ const drawShapeTool: AgentToolDefinition<z.infer<typeof shapeSchema>> = {
   },
 };
 
+const inspectMediaStreamsTool: AgentToolDefinition<Record<string, never>> = {
+  name: 'inspect_media_streams',
+  description:
+    'List embedded video, audio, subtitle, and attachment streams in the loaded file. Use before replacing a subtitle track or deciding which fonts are already attached. Read-only.',
+  mode: 'all',
+  schema: z.object({}),
+  async execute(_input, ctx) {
+    const { engine, file } = requireMedia(ctx);
+    if (!engine.inspectStreams) {
+      throw new Error('This host cannot inspect embedded streams. Use the desktop app.');
+    }
+    const streams = await engine.inspectStreams(file);
+    const lines = streams.streams.map((stream) => {
+      const bits = [`#${stream.index}`, stream.kind.toUpperCase(), stream.codec || 'unknown'];
+      if (stream.language) bits.push(stream.language);
+      if (stream.title) bits.push(stream.title);
+      if (stream.fileName) bits.push(stream.fileName);
+      if (stream.default) bits.push('default');
+      if (stream.forced) bits.push('forced');
+      return bits.join(' · ');
+    });
+    return {
+      content: [
+        `Container: ${streams.container || 'unknown'} · ${formatClock(streams.durationMs)}`,
+        ...(lines.length > 0 ? lines : ['No streams reported.']),
+      ].join('\n'),
+      meta: {
+        subtitles: streams.streams.filter((stream) => stream.kind === 'subtitle').length,
+        attachments: streams.streams.filter((stream) => stream.kind === 'attachment').length,
+      },
+    };
+  },
+};
+
+const loadEmbeddedSubtitleSchema = z.object({
+  stream_index: z.number().int().min(0).describe('Absolute ffprobe stream index from inspect_media_streams.'),
+});
+
+const loadEmbeddedSubtitleTool: AgentToolDefinition<
+  z.infer<typeof loadEmbeddedSubtitleSchema>
+> = {
+  name: 'load_embedded_subtitle',
+  description:
+    'Replace the current document with a text subtitle track embedded in the video. Creates a checkpoint first. Image-based PGS/DVD tracks are rejected. Use inspect_media_streams to find the index.',
+  mode: 'all',
+  schema: loadEmbeddedSubtitleSchema,
+  async execute(input, ctx) {
+    if (!ctx.loadEmbeddedSubtitle) {
+      throw new Error('Embedded subtitle loading is unavailable in this host.');
+    }
+    const result = await ctx.loadEmbeddedSubtitle(input.stream_index);
+    return {
+      content: `Loaded embedded stream #${input.stream_index}: ${result.lineCount} lines (${result.format.toUpperCase()}). The previous document is checkpointed and can be restored from History.`,
+      meta: result,
+    };
+  },
+};
+
+const openVideoExportSchema = z.object({
+  mode: z.enum(['softsub', 'burn-in']).default('softsub'),
+  replace_subtitle_index: z.number().int().min(0).nullable().optional(),
+  font_families: z.array(z.string().min(1).max(120)).max(20).optional(),
+});
+
+const openVideoExportTool: AgentToolDefinition<z.infer<typeof openVideoExportSchema>> = {
+  name: 'open_video_export',
+  description:
+    'Open the video export dialog with the current document, optional replacement track, and font families to attach. The user reviews the plan and chooses the output path; this never writes a file on its own.',
+  mode: 'all',
+  schema: openVideoExportSchema,
+  async execute(input, ctx) {
+    requireMedia(ctx);
+    if (!ctx.openVideoExport) {
+      throw new Error('Video export is unavailable in this host.');
+    }
+    await ctx.openVideoExport({
+      mode: input.mode,
+      replaceSubtitleIndex: input.replace_subtitle_index,
+      fontFamilies: input.font_families,
+    });
+    return {
+      content: `Opened the ${input.mode === 'softsub' ? 'MKV softsub' : 'MP4 burn-in'} export plan for review. The output path is chosen by the user.`,
+    };
+  },
+};
+
 const checkpointSchema = z.object({ label: z.string().min(1).max(120) });
 const createCheckpointTool: AgentToolDefinition<z.infer<typeof checkpointSchema>> = {
   name: 'create_checkpoint',
@@ -832,6 +924,9 @@ export const AGENT_TOOLS: AgentToolDefinition<any>[] = [
   manageAssStylesTool,
   applyTypesettingTool,
   drawShapeTool,
+  inspectMediaStreamsTool,
+  loadEmbeddedSubtitleTool,
+  openVideoExportTool,
   createCheckpointTool,
 ];
 

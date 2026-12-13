@@ -112,6 +112,54 @@ function createContext(allowDestructive = false, mode: 'ass' | 'srt' = 'ass') {
     mediaEngine: {
       probe: async () => ({}) as never,
       createPlaybackSource: async () => ({ url: '', tokenized: false, mimeType: '', release: async () => undefined }),
+      inspectStreams: async () => ({
+        container: 'matroska,webm',
+        durationMs: 1_440_000,
+        streams: [
+          {
+            index: 0,
+            kind: 'video',
+            codec: 'h264',
+            language: null,
+            title: null,
+            default: true,
+            forced: false,
+            width: 1920,
+            height: 1080,
+            channels: null,
+            fileName: null,
+            mimeType: null,
+          },
+          {
+            index: 2,
+            kind: 'subtitle',
+            codec: 'ass',
+            language: 'eng',
+            title: 'Full',
+            default: true,
+            forced: false,
+            width: null,
+            height: null,
+            channels: null,
+            fileName: null,
+            mimeType: null,
+          },
+          {
+            index: 3,
+            kind: 'attachment',
+            codec: 'ttf',
+            language: null,
+            title: null,
+            default: false,
+            forced: false,
+            width: null,
+            height: null,
+            channels: null,
+            fileName: 'Sign.otf',
+            mimeType: 'font/otf',
+          },
+        ],
+      }),
       extractFrames: async (request) =>
         request.timestampsMs.map((timestampMs) => ({
           timestampMs,
@@ -165,6 +213,8 @@ function createContext(allowDestructive = false, mode: 'ass' | 'srt' = 'ass') {
     applyEdits: edits as never,
     upsertGlossary: async () => ({ entries: createDemoGlossary(), rejected: 0, conflicts: [] }),
     createCheckpoint: async (label) => ({ id: 'cp', label }),
+    loadEmbeddedSubtitle: async () => ({ lineCount: 12, format: 'ass' }),
+    openVideoExport: async () => undefined,
   };
   return { context, edits, getDocument: () => document };
 }
@@ -188,6 +238,15 @@ describe('agent tool schemas', () => {
     const drawing = toToolSchema(AGENT_TOOLS.find((tool) => tool.name === 'draw_ass_shape')!);
     expect(drawing.parameters.type).toBe('object');
     expect(JSON.stringify(drawing.parameters)).toContain('bounds');
+  });
+
+  it('exposes embedded media tools in both modes', () => {
+    for (const mode of ['ass', 'srt'] as const) {
+      const names = getToolsForMode(mode, false).map((tool) => tool.name);
+      expect(names).toContain('inspect_media_streams');
+      expect(names).toContain('load_embedded_subtitle');
+      expect(names).toContain('open_video_export');
+    }
   });
 });
 
@@ -277,6 +336,49 @@ describe('agent tools', () => {
     expect(text).toContain('\\alpha&H66&');
     const update = edits.mock.calls[0]?.[0].find((edit) => edit.type === 'update');
     expect(update?.type === 'update' ? update.patch.layer : undefined).toBe(2);
+  });
+
+  it('inspects embedded streams without changing the document', async () => {
+    const { context, edits } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'inspect_media_streams')!;
+    const result = await tool.execute({}, context);
+    expect(result.content).toContain('#2 · SUBTITLE · ass');
+    expect(result.content).toContain('Sign.otf');
+    expect(result.meta).toMatchObject({ subtitles: 1, attachments: 1 });
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it('loads an embedded subtitle through the checkpointed dispatcher', async () => {
+    const { context } = createContext();
+    const calls: number[] = [];
+    context.loadEmbeddedSubtitle = async (streamIndex) => {
+      calls.push(streamIndex);
+      return { lineCount: 12, format: 'ass' };
+    };
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'load_embedded_subtitle')!;
+    const result = await tool.execute({ stream_index: 2 }, context);
+    expect(calls).toEqual([2]);
+    expect(result.content).toContain('12 lines');
+    expect(result.content).toContain('checkpointed');
+  });
+
+  it('opens a reviewable video export without writing files', async () => {
+    const { context } = createContext();
+    let preset: unknown = null;
+    context.openVideoExport = async (value) => {
+      preset = value;
+    };
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'open_video_export')!;
+    const result = await tool.execute(
+      { mode: 'softsub', replace_subtitle_index: 2, font_families: ['Noto Sans JP'] },
+      context,
+    );
+    expect(preset).toMatchObject({
+      mode: 'softsub',
+      replaceSubtitleIndex: 2,
+      fontFamilies: ['Noto Sans JP'],
+    });
+    expect(result.content).toContain('chosen by the user');
   });
 
   it('draws a new positioned ASS vector shape', async () => {

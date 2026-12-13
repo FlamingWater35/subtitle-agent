@@ -204,6 +204,11 @@ export class WebFileSystem implements FileSystemPort {
     return file ? this.registry.add(file) : null;
   }
 
+  async pickFonts(): Promise<FileRef[]> {
+    const files = await pickViaInput('.ttf,.otf,.ttc,.woff,.woff2,font/*', true);
+    return files.map((file) => this.registry.add(file));
+  }
+
   async pickSourceDocuments(): Promise<FileRef[]> {
     const files = await pickViaInput('.txt,.md,.markdown,.epub,.pdf,text/plain', true);
     return files.map((file) => this.registry.add(file));

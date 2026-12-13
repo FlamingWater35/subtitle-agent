@@ -31,5 +31,7 @@ export interface PlatformPorts {
     supportsNativeMedia: boolean;
     supportsBurnIn: boolean;
     supportsSystemFonts: boolean;
+    /** True when the host can mux a new video file with embedded subtitles. */
+    supportsVideoExport: boolean;
   };
 }

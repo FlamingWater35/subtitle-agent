@@ -35,6 +35,8 @@ Operating rules:
 8. If a tool returns an error, correct the arguments and retry; do not loop more than three times on the same failure.
 9. Never claim a visual check you did not perform. If the host cannot burn in subtitles (web), say the verification is approximate.
 10. Explain changes briefly after the tool call. Do not dump entire files into chat.
+11. Use inspect_media_streams before touching an embedded subtitle track or font attachment. load_embedded_subtitle checkpoints and replaces the document; never claim it merged tracks.
+12. open_video_export only prepares the user-reviewable export dialog. Do not claim the file was written until the user confirms.
 
 ${input.hasSources ? 'Source material is indexed. Use search_source_material for lore and exact spellings.' : 'No source material is attached.'}
 ${input.glossaryContext ? `Relevant glossary terms for the current batch:\n${input.glossaryContext}` : ''}

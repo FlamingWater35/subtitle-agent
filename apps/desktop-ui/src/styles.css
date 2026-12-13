@@ -195,6 +195,13 @@ button:disabled {
   border-color: #ffdb3f;
 }
 
+.btn--primary:disabled {
+  background: #262b34;
+  border-color: #262b34;
+  color: var(--faint);
+  box-shadow: none;
+}
+
 .btn--quiet {
   border-color: transparent;
   color: var(--muted);
@@ -3534,6 +3541,133 @@ button.chip:hover:not(:disabled) {
   display: grid;
   gap: 10px;
   align-content: start;
+}
+
+.modal-tabs {
+  margin-bottom: 13px;
+}
+
+.modal-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.export-track-picker {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.export-track-picker .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.track-list {
+  display: grid;
+  gap: 4px;
+  max-height: 170px;
+  overflow: auto;
+}
+
+.track-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid #252b36;
+  border-radius: 6px;
+  background: #14181f;
+  cursor: pointer;
+}
+
+.track-row:hover {
+  border-color: #343c4a;
+}
+
+.track-row--disabled {
+  opacity: 0.68;
+  cursor: default;
+}
+
+.track-row input {
+  margin-top: 2px;
+  accent-color: var(--cue);
+}
+
+.track-row__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.track-row__label {
+  font-size: 10px;
+  color: #d3dae5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-row__meta {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: #657084;
+}
+
+.font-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.font-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed #343c4a;
+  border-radius: 999px;
+  padding: 3px 7px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: #7c8799;
+}
+
+.font-chip--on {
+  border-style: solid;
+  border-color: rgba(250, 204, 21, 0.34);
+  background: rgba(250, 204, 21, 0.07);
+  color: #e8cc6b;
+}
+
+.font-chip button {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}
+
+.font-chip button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.font-chip button svg {
+  width: 9px;
+  height: 9px;
 }
 
 .segmented {

@@ -42,6 +42,11 @@ export class TauriFileSystem implements FileSystemPort {
     return toFileRef(await invoke<TauriFileRef | null>('pick_file', { kind: 'subtitle' }));
   }
 
+  async pickFonts(): Promise<FileRef[]> {
+    const result = await invoke<TauriFileRef[]>('pick_files', { kind: 'font' });
+    return result.map((dto) => toFileRef(dto)!).filter(Boolean);
+  }
+
   async pickSourceDocuments(): Promise<FileRef[]> {
     const result = await invoke<TauriFileRef[]>('pick_files', { kind: 'source' });
     return result.map((dto) => toFileRef(dto)!).filter(Boolean);

@@ -57,6 +57,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPor
       supportsNativeMedia: false,
       supportsBurnIn: false,
       supportsSystemFonts: false,
+      supportsVideoExport: false,
     },
   };
 }

@@ -51,4 +51,15 @@ describe('font store', () => {
     expect(result).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('registers attachment fonts for libass without a fetch', () => {
+    const bytes = new Uint8Array([0x4f, 0x54, 0x54, 0x4f]);
+    useFontStore.getState().addEmbedded('SignFont.otf', bytes);
+    useFontStore.getState().addEmbedded('SignFont.otf', bytes);
+    expect(useFontStore.getState().fonts.SignFont).toMatchObject({
+      family: 'SignFont',
+      source: 'embedded',
+      bytes,
+    });
+  });
 });
