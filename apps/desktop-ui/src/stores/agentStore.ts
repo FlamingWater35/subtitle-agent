@@ -74,14 +74,6 @@ function itemId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const WELCOME_ITEM: AgentItem = {
-  id: 'session-welcome',
-  kind: 'assistant',
-  text:
-    'This is a local demo session. Two sign cues already carry an agent edit — select line 06 or 11 and open the Diff tab to inspect them.\n\nConnect a vision-capable model in Settings to run live edits. Nothing leaves this machine until you do.',
-  meta: 'Demo session',
-};
-
 interface AgentState {
   items: AgentItem[];
   providerMessages: ChatMessage[];
@@ -102,7 +94,7 @@ interface AgentState {
 let controller: AbortController | null = null;
 
 export const useAgentStore = create<AgentState>((set, get) => ({
-  items: [WELCOME_ITEM],
+  items: [],
   providerMessages: [],
   running: false,
   aborting: false,
@@ -388,7 +380,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     controller?.abort();
     controller = null;
     set({
-      items: [WELCOME_ITEM],
+      items: [],
       providerMessages: [],
       running: false,
       aborting: false,

@@ -39,7 +39,6 @@ import {
 
 type ExportFormat = 'ass' | 'srt';
 type ExportTab = 'subtitles' | 'video';
-type VideoMode = 'softsub' | 'burn-in';
 
 function toggleIndex(setter: (next: Set<number>) => void, current: Set<number>, index: number) {
   const next = new Set(current);
@@ -95,7 +94,6 @@ export function ExportModal() {
   const [streams, setStreams] = useState<MediaStreams | null>(null);
   const [streamsLoading, setStreamsLoading] = useState(false);
   const [streamsError, setStreamsError] = useState<string | null>(null);
-  const [mode, setMode] = useState<VideoMode>(exportPreset?.mode ?? 'softsub');
   const [replaceIndex, setReplaceIndex] = useState<number | null>(
     exportPreset?.replaceSubtitleIndex ?? embeddedSubtitleIndex,
   );
@@ -143,8 +141,7 @@ export function ExportModal() {
   );
   const videoText = useMemo(() => serializeAss(videoDocument), [videoDocument]);
   const videoBase = safeFilename(baseName) || 'subtitles';
-  const videoExtension = mode === 'softsub' ? 'mkv' : 'mp4';
-  const videoFileName = `${videoBase}-subtitled.${videoExtension}`;
+  const videoFileName = `${videoBase}-subtitled.mkv`;
   const subtitleTracks = streams?.streams.filter((stream) => stream.kind === 'subtitle') ?? [];
   const attachmentTracks = streams?.streams.filter((stream) => stream.kind === 'attachment') ?? [];
   const audioTracks = streams?.streams.filter((stream) => stream.kind === 'audio') ?? [];
@@ -370,10 +367,8 @@ export function ExportModal() {
         subtitleText: videoText,
         subtitleFormat: 'ass',
         title: document.scriptInfo.title || projectName,
-        mode,
-        container: mode === 'softsub' ? 'mkv' : 'mp4',
         suggestedName: videoFileName,
-        replaceSubtitleIndex: mode === 'softsub' ? replaceIndex : null,
+        replaceSubtitleIndex: replaceIndex,
         keepExistingSubtitles: keepSubtitles.size > 0,
         keepExistingAttachments: keepAttachments.size > 0,
         subtitleStreamIndices: [...keepSubtitles],
@@ -387,7 +382,7 @@ export function ExportModal() {
       });
       if (!result.saved) return;
       pushToast({
-        title: mode === 'softsub' ? 'Video exported' : 'Burned-in video exported',
+        title: 'Video exported',
         message: `${result.name} · ${formatBytes(result.bytes)}${
           result.warnings.length > 0 ? ` · ${result.warnings[0]}` : ''
         }`,
@@ -408,7 +403,7 @@ export function ExportModal() {
   const videoPreview = [
     `Source: ${mediaFile?.name ?? 'no video linked'}`,
     `Output: ${videoFileName}`,
-    `Mode: ${mode === 'softsub' ? 'Soft subtitles · stream copy' : 'Burned in · H.264 re-encode'}`,
+    'Mode: Soft subtitles · stream copy',
     `Subtitle: ${videoDocument.events.length} lines · ASS`,
     `Audio: ${audioTracks.find((stream) => stream.index === audioIndex)?.codec.toUpperCase() ?? 'first track'}`,
     '',
@@ -418,9 +413,7 @@ export function ExportModal() {
           (stream) =>
             `#${stream.index} ${subtitleLabel(stream)} ${
               stream.index === replaceIndex
-                ? mode === 'softsub'
-                  ? '→ replaced by this edit'
-                  : '→ loaded for editing; not copied by burn-in'
+                ? '→ replaced by this edit'
                 : keepSubtitles.has(stream.index)
                   ? '→ kept'
                   : '→ dropped'
@@ -461,7 +454,7 @@ export function ExportModal() {
       <>
         <span className="modal__foot-note">
           <Film /> {formatBytes(new TextEncoder().encode(videoText).length)} subtitle payload ·{' '}
-          {mode === 'softsub' ? 'MKV softsub' : 'MP4 burn-in'}
+          MKV softsub
         </span>
         <span className="modal__foot-spacer" />
         <button type="button" className="btn btn--quiet" onClick={closeDialog}>
@@ -479,7 +472,7 @@ export function ExportModal() {
             !platform.media.exportVideo
           }
         >
-          <Download /> {exporting ? 'Rendering…' : `Export ${videoExtension.toUpperCase()}`}
+          <Download /> {exporting ? 'Exporting…' : 'Export MKV'}
         </button>
       </>
     );
@@ -596,18 +589,11 @@ export function ExportModal() {
           <div className="export-options">
             <div className="field">
               <span className="field-label">Output</span>
-              <div className="segmented" role="group" aria-label="Video export mode">
-                <button type="button" aria-pressed={mode === 'softsub'} onClick={() => setMode('softsub')}>
-                  <Layers size={12} style={{ marginRight: 5 }} /> Soft subtitles · MKV
-                </button>
-                <button type="button" aria-pressed={mode === 'burn-in'} onClick={() => setMode('burn-in')}>
-                  <Film size={12} style={{ marginRight: 5 }} /> Burned in · MP4
-                </button>
-              </div>
+              <span className="pill">
+                <Layers size={12} /> Soft subtitles · MKV
+              </span>
               <span className="faint" style={{ fontSize: 9 }}>
-                {mode === 'softsub'
-                  ? 'Video and audio are stream-copied. Styling and fonts stay editable in players.'
-                  : 'Re-encodes the picture with libass. Slower and lossy, but plays everywhere.'}
+                Video and audio are stream-copied. Styling and fonts stay editable in players.
               </span>
             </div>
 
@@ -676,9 +662,7 @@ export function ExportModal() {
 
                 {subtitleTracks.length > 0 ? (
                   <div className="field">
-                    <label htmlFor="export-replace-track">
-                      {mode === 'softsub' ? 'Edited subtitle track' : 'Embedded subtitle track'}
-                    </label>
+                    <label htmlFor="export-replace-track">Edited subtitle track</label>
                     <div className="export-track-picker">
                       <select
                         id="export-replace-track"
@@ -688,15 +672,10 @@ export function ExportModal() {
                           setReplaceIndex(event.target.value ? Number(event.target.value) : null)
                         }
                       >
-                        <option value="">
-                          {mode === 'softsub'
-                            ? 'Add as a new subtitle track'
-                            : 'Select a track to load'}
-                        </option>
+                        <option value="">Add as a new subtitle track</option>
                         {subtitleTracks.map((stream) => (
                           <option value={stream.index} key={stream.index}>
-                            {mode === 'softsub' ? 'Replace' : 'Load'} #{stream.index} ·{' '}
-                            {subtitleLabel(stream)}
+                            Replace #{stream.index} · {subtitleLabel(stream)}
                           </option>
                         ))}
                       </select>
@@ -711,14 +690,12 @@ export function ExportModal() {
                       </button>
                     </div>
                     <span className="faint" style={{ fontSize: 9 }}>
-                      Loading replaces the document and keeps a checkpoint. In softsub mode the
-                      selected track is also the export replacement target.
+                      Loading replaces the document and keeps a checkpoint. The selected track is
+                      also the export replacement target.
                     </span>
                   </div>
                 ) : null}
 
-                {mode === 'softsub' ? (
-                  <>
                     <div className="form-section">
                       <div className="form-section__title">
                         <Layers /> Keep other embedded subtitles
@@ -809,57 +786,14 @@ export function ExportModal() {
                         ))}
                       </div>
                       <span className="faint" style={{ fontSize: 9 }}>
-                        Fonts used by styles and inline \fn tags. Attachments are embedded in MKV; burn-in
-                        uses them for rendering.
+                        Fonts used by styles and inline \fn tags. Attachments are written into the
+                        exported MKV.
                       </span>
                     </div>
-                  </>
-                ) : (
-                  <div className="form-note form-note--warn">
-                    <TriangleAlert />
-                    <span>
-                      Burn-in re-encodes video. Existing subtitle tracks and attachments are not copied;
-                      attach the fonts needed by your styles below so libass can render them.
-                    </span>
-                  </div>
-                )}
-
-                {mode === 'burn-in' ? (
-                  <div className="form-section">
-                    <div className="form-section__title">
-                      <Plus /> Fonts for burn-in
-                      <span className="form-section__hint">{fonts.length} selected</span>
-                    </div>
-                    <div className="export-actions">
-                      <button type="button" className="btn" onClick={() => void attachUsedFonts()} disabled={fontBusy}>
-                        <Download /> {fontBusy ? 'Downloading…' : `Attach fonts used (${usedFonts.length})`}
-                      </button>
-                      <button type="button" className="btn" onClick={() => void addFontFiles()}>
-                        <Plus /> Add font files
-                      </button>
-                    </div>
-                    <div className="font-chip-list">
-                      {fonts.map((font, index) => (
-                        <span className="font-chip font-chip--on" key={`${font.name}-${index}`}>
-                          {font.name}
-                          <button
-                            type="button"
-                            aria-label={`Remove ${font.name}`}
-                            onClick={() =>
-                              setFonts((current) => current.filter((_, position) => position !== index))
-                            }
-                          >
-                            <X />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
               </>
             )}
 
-            {fonts.length > 0 && mode === 'softsub' ? (
+            {fonts.length > 0 ? (
               <div className="form-note">
                 <Info />
                 <span>

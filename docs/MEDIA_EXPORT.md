@@ -2,14 +2,14 @@
 
 Subtitle Agent can treat a video as more than a playback surface: it reads the
 container, imports embedded text subtitles for editing, and writes a new video with the
-edited document and its fonts baked into the container.
+edited document and its fonts embedded in the container.
 
 ## Where it lives
 
 - `packages/platform-ports/src/media-engine.port.ts` defines `MediaStreams`,
   `EmbeddedSubtitle`, `FontAttachment`, and `VideoExportRequest`.
 - `src-tauri/src/media_tracks.rs` implements ffprobe inspection, text-subtitle
-  extraction, font-attachment extraction, and the FFmpeg mux/burn-in jobs.
+  extraction, font-attachment extraction, and the FFmpeg softsub mux job.
 - `apps/desktop-ui/src/components/modals/ExportModal.tsx` is the review surface. It
   shows the exact stream plan before any file is written.
 - `inspect_media_streams`, `load_embedded_subtitle`, and `open_video_export` are the
@@ -61,16 +61,7 @@ output, converting SRT to ASS in memory when necessary.
   default disposition.
 
 MKV is required because MP4 cannot carry ASS styling and font attachments losslessly.
-
-### Burned in (MP4)
-
-- libass renders the current ASS into the picture through the `ass` filter.
-- The video is re-encoded with `libx264`, `veryfast`, CRF 20, `yuv420p`; audio becomes
-  AAC 192k with `+faststart`.
-- The work directory is FFmpeg's current directory and filter paths are relative. This
-  avoids Windows drive-letter colons being parsed as filter-option separators.
-- Existing subtitle tracks and attachments are not copied; font attachments are copied
-  into `fonts/` for libass. Burn-in is intentionally lossy and slower.
+This build does not re-encode or burn subtitles into the picture.
 
 Before writing, Rust refuses to overwrite the source file. The user chooses the output
 path in the native save dialog; the agent cannot supply one.
@@ -90,8 +81,8 @@ path in the native save dialog; the agent cannot supply one.
 1. `inspect_media_streams` is read-only and returns a compact text list.
 2. `load_embedded_subtitle` replaces the document, after a checkpoint; it never claims
    to merge two tracks.
-3. `open_video_export` opens the review dialog with a mode, optional replacement track,
-   and optional font families. It writes nothing.
+3. `open_video_export` opens the review dialog with an optional replacement track and
+   optional font families. It writes nothing.
 4. The user reviews the plan, chooses the path, and presses Export.
 
 This keeps model output untrusted: no model-supplied filesystem paths, no hidden writes,
@@ -104,7 +95,7 @@ Rust tests generate a real two-second MKV with an ASS track and attachment, then
 - parse the ffprobe model;
 - dump the attachment bytes;
 - run a softsub export that replaces the cue track and retains the attachment;
-- run a burn-in export and re-probe the MP4.
+- re-probe the output and verify the new subtitle and font attachment.
 
 The web adapter reports `supportsVideoExport: false`; the dialog explains that muxed
 export needs the desktop app. Browser playback and ffmpeg.wasm remuxing are unaffected.

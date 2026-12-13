@@ -170,6 +170,7 @@ export function AgentPanel() {
   const pendingApproval = useAgentStore((state) => state.pendingApproval);
   const dismissApproval = useAgentStore((state) => state.dismissApproval);
   const document = useProjectStore((state) => state.document);
+  const isDemo = useProjectStore((state) => state.isDemo);
   const selectedIds = useProjectStore((state) => state.selectedIds);
   const focusToken = useUiStore((state) => state.promptFocusToken);
   const promptFocusToken = useUiStore((state) => state.promptFocusToken);
@@ -222,12 +223,23 @@ export function AgentPanel() {
           {items.map((item) => (
             <ChatItem item={item} key={item.id} />
           ))}
-          {items.length === 1 ? (
+          {items.length === 0 ? (
             <div className="chat__empty-hint">
-              <strong>Suggested starting points</strong>
-              <br />
-              Use a template below, or describe the edit. The agent reads subtitles before it writes,
-              and every batch returns through the sanitizer.
+              {isDemo ? (
+                <>
+                  <strong>Demo project</strong>
+                  <br />
+                  Two sign cues already carry an agent edit. Select line 06 or 11 and open the Diff
+                  tab to inspect them, or connect a provider in Settings to run live edits.
+                </>
+              ) : (
+                <>
+                  <strong>Suggested starting points</strong>
+                  <br />
+                  Use a template below, or describe the edit. The agent reads subtitles before it
+                  writes, and every batch returns through the sanitizer.
+                </>
+              )}
             </div>
           ) : null}
           {running ? (
@@ -239,8 +251,7 @@ export function AgentPanel() {
             <div className="form-note form-note--warn">
               <CircleHelp />
               <span>
-                No vision model connected. The demo edits are already here; connect a provider in
-                Settings to run live tool calls.
+                No vision model connected. Open Settings and add a provider to run live tool calls.
               </span>
             </div>
           ) : null}

@@ -157,11 +157,11 @@ for user approval.
 1. Local scene-change + silence analysis (free).
 2. Contact sheet: up to 9 frames, 426×240 tiles, stamped timestamps, one 1280×720 JPEG.
 3. High-res frame/crop with optional 10% coordinate grid and median color sample.
-4. Burn-in verification: FFmpeg + libass renders the live ASS over the frame; capped at
+4. Frame verification: FFmpeg + libass renders the live ASS over the frame; capped at
    3 retries per sign.
 
-The demo/web adapter implements frame extraction with `<video>` + canvas; it cannot burn
-in ASS, so verification is labeled "preview approximation" in web mode.
+The demo/web adapter implements frame extraction with `<video>` + canvas; it cannot render
+ASS over a frame, so verification is labeled "preview approximation" in web mode.
 
 ### 4.4 Finishing and embedded tracks
 
@@ -171,10 +171,9 @@ document (image tracks are rejected); `open_video_export` prepares a review dial
 save dialog and FFmpeg mux live behind `MediaEnginePort` in the Rust host.
 
 Softsub export stream-copies into MKV, can replace or retain individual subtitle tracks,
-and writes selected fonts as `-attach` attachments. Burn-in renders ASS through libass
-to H.264 MP4 and copies fonts into a temporary `fonts/` directory. Filter paths are
-relative to the work directory so Windows drive colons never become filter separators.
-See [docs/MEDIA_EXPORT.md](docs/MEDIA_EXPORT.md).
+and writes selected fonts as `-attach` attachments. Final-video export never re-encodes
+the picture; it preserves the source video and audio streams. See
+[docs/MEDIA_EXPORT.md](docs/MEDIA_EXPORT.md).
 
 ## 5. UI and interaction design
 
@@ -317,7 +316,7 @@ pass**:
   canvas-only manual rendering for the deterministic demo stage. A typographic DOM
   overlay is the fallback when WebGL/workers/WASM are unavailable.
 - The Rust host implements tokenized range streaming, system/embedded font resolution,
-  FFprobe metadata, frame/contact-sheet/waveform extraction, burn-in verification,
+  FFprobe metadata, frame/contact-sheet/waveform extraction, frame-render verification,
   OS keyring secrets, and SQLite FTS5 source search.
 - Playback hardening: MKV/HEVC/AC3 sources are remuxed (or transcoded) into a cached,
   seekable MP4. The cache is pruned to 1.5 GB. FFmpeg/FFprobe are bundled sidecars and

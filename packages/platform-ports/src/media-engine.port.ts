@@ -137,9 +137,7 @@ export interface VideoExportRequest {
   subtitleText: string;
   subtitleFormat: 'ass' | 'srt';
   title: string;
-  /** Soft subtitles preserve styling and are stream-copied; burn-in re-encodes. */
-  mode: 'softsub' | 'burn-in';
-  container: 'mkv' | 'mp4';
+  /** The export is always a stream-copied Matroska softsub file. */
   suggestedName: string;
   /** Replace this embedded subtitle stream instead of keeping it and adding another. */
   replaceSubtitleIndex?: number | null;
@@ -160,7 +158,6 @@ export interface VideoExportResult {
   name: string;
   path: string | null;
   bytes: number;
-  mode: 'softsub' | 'burn-in';
   warnings: string[];
 }
 

@@ -75,8 +75,6 @@ pub struct VideoExportRequest {
     pub subtitle_text: String,
     pub subtitle_format: String,
     pub title: String,
-    pub mode: String,
-    pub container: String,
     pub suggested_name: String,
     pub replace_subtitle_index: Option<u32>,
     #[serde(default = "default_true")]
@@ -102,7 +100,6 @@ pub struct VideoExportResult {
     pub name: String,
     pub path: Option<String>,
     pub bytes: u64,
-    pub mode: String,
     pub warnings: Vec<String>,
 }
 
@@ -230,12 +227,8 @@ fn stderr_tail(output: &std::process::Output) -> String {
         .collect()
 }
 
-fn run_ffmpeg_at(args: &[String], operation: &str, work_dir: Option<&Path>) -> anyhow::Result<()> {
-    let mut command = command_for(&crate::toolchain::ffmpeg());
-    if let Some(directory) = work_dir {
-        command.current_dir(directory);
-    }
-    let output = command
+fn run_ffmpeg(args: &[String], operation: &str) -> anyhow::Result<()> {
+    let output = command_for(&crate::toolchain::ffmpeg())
         .args(args)
         .output()
         .map_err(|error| anyhow::anyhow!("FFmpeg is not available ({error})."))?;
@@ -243,10 +236,6 @@ fn run_ffmpeg_at(args: &[String], operation: &str, work_dir: Option<&Path>) -> a
         anyhow::bail!("{operation} failed: {}", stderr_tail(&output).trim());
     }
     Ok(())
-}
-
-fn run_ffmpeg(args: &[String], operation: &str) -> anyhow::Result<()> {
-    run_ffmpeg_at(args, operation, None)
 }
 
 #[tauri::command]
@@ -537,17 +526,6 @@ fn export_blocking(
             font_paths.push(path);
         }
     }
-    let mode = if request.mode == "burn-in" {
-        "burn-in"
-    } else {
-        "softsub"
-    };
-    if mode == "burn-in" && request.container != "mp4" {
-        anyhow::bail!("Burned-in subtitles require an MP4 output.");
-    }
-    if mode == "softsub" && request.container != "mkv" {
-        anyhow::bail!("Soft subtitles and font attachments require an MKV output.");
-    }
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -556,100 +534,55 @@ fn export_blocking(
         "-i".to_string(),
         source.to_string_lossy().to_string(),
     ];
-    if mode == "burn-in" {
-        args.push("-i".to_string());
-        args.push(subtitle_path.to_string_lossy().to_string());
-        args.push("-map".to_string());
-        args.push("0:v:0".to_string());
-        let audio = request
-            .audio_stream_index
-            .map(|index| format!("0:{index}"))
-            .unwrap_or_else(|| "0:a:0?".to_string());
-        args.push("-map".to_string());
-        args.push(audio);
-        // Run FFmpeg with the work directory as cwd so the filter graph can use
-        // relative paths. Windows drive colons are filter-option separators and
-        // cannot be passed through `ass=` unescaped.
-        let filter = if font_paths.is_empty() {
-            "ass=export.ass".to_string()
-        } else {
-            "ass=export.ass:fontsdir=fonts".to_string()
-        };
-        args.push("-vf".to_string());
-        args.push(filter);
-        args.push("-c:v".to_string());
-        args.push("libx264".to_string());
-        args.push("-preset".to_string());
-        args.push("veryfast".to_string());
-        args.push("-crf".to_string());
-        args.push("20".to_string());
-        args.push("-pix_fmt".to_string());
-        args.push("yuv420p".to_string());
-        args.push("-c:a".to_string());
-        args.push("aac".to_string());
-        args.push("-b:a".to_string());
-        args.push("192k".to_string());
-        args.push("-movflags".to_string());
-        args.push("+faststart".to_string());
-    } else {
-        args.push("-i".to_string());
-        args.push(subtitle_path.to_string_lossy().to_string());
-        let (kept_subtitles, kept_attachments, replaced) =
-            add_stream_maps(&mut args, &streams, &request);
-        args.push("-map".to_string());
-        args.push("1:0".to_string());
-        args.push("-c".to_string());
-        args.push("copy".to_string());
-        let subtitle_ordinal = kept_subtitles;
-        let language = request
-            .subtitle_language
-            .clone()
-            .or_else(|| replaced.and_then(|stream| stream.language.clone()))
-            .unwrap_or_else(|| "und".to_string());
-        args.push(format!("-metadata:s:s:{subtitle_ordinal}"));
-        args.push(format!("language={language}"));
-        args.push(format!("-metadata:s:s:{subtitle_ordinal}"));
-        args.push(format!("title={}", request.title));
-        if replaced.map(|stream| stream.default).unwrap_or(false) {
-            args.push(format!("-disposition:s:{subtitle_ordinal}"));
-            args.push("default".to_string());
-        }
-        if !request.keep_existing_attachments
-            && streams
-                .streams
-                .iter()
-                .any(|stream| stream.kind == "attachment")
-        {
-            warnings.push("Existing font attachments were dropped from the export.".to_string());
-        }
-        for (offset, path) in font_paths.iter().enumerate() {
-            let name = font_names
-                .get(offset)
-                .cloned()
-                .unwrap_or_else(|| "font.ttf".to_string());
-            args.push("-attach".to_string());
-            args.push(path.to_string_lossy().to_string());
-            let attachment_index = kept_attachments + offset;
-            args.push(format!("-metadata:s:t:{attachment_index}"));
-            args.push(format!("mimetype={}", mime_for_font(&name)));
-            args.push(format!("-metadata:s:t:{attachment_index}"));
-            args.push(format!("filename={name}"));
-        }
-        args.push("-map_metadata".to_string());
-        args.push("0".to_string());
-        args.push("-map_chapters".to_string());
-        args.push("0".to_string());
+    args.push("-i".to_string());
+    args.push(subtitle_path.to_string_lossy().to_string());
+    let (kept_subtitles, kept_attachments, replaced) =
+        add_stream_maps(&mut args, &streams, &request);
+    args.push("-map".to_string());
+    args.push("1:0".to_string());
+    args.push("-c".to_string());
+    args.push("copy".to_string());
+    let subtitle_ordinal = kept_subtitles;
+    let language = request
+        .subtitle_language
+        .clone()
+        .or_else(|| replaced.and_then(|stream| stream.language.clone()))
+        .unwrap_or_else(|| "und".to_string());
+    args.push(format!("-metadata:s:s:{subtitle_ordinal}"));
+    args.push(format!("language={language}"));
+    args.push(format!("-metadata:s:s:{subtitle_ordinal}"));
+    args.push(format!("title={}", request.title));
+    if replaced.map(|stream| stream.default).unwrap_or(false) {
+        args.push(format!("-disposition:s:{subtitle_ordinal}"));
+        args.push("default".to_string());
     }
+    if !request.keep_existing_attachments
+        && streams
+            .streams
+            .iter()
+            .any(|stream| stream.kind == "attachment")
+    {
+        warnings.push("Existing font attachments were dropped from the export.".to_string());
+    }
+    for (offset, path) in font_paths.iter().enumerate() {
+        let name = font_names
+            .get(offset)
+            .cloned()
+            .unwrap_or_else(|| "font.ttf".to_string());
+        args.push("-attach".to_string());
+        args.push(path.to_string_lossy().to_string());
+        let attachment_index = kept_attachments + offset;
+        args.push(format!("-metadata:s:t:{attachment_index}"));
+        args.push(format!("mimetype={}", mime_for_font(&name)));
+        args.push(format!("-metadata:s:t:{attachment_index}"));
+        args.push(format!("filename={name}"));
+    }
+    args.push("-map_metadata".to_string());
+    args.push("0".to_string());
+    args.push("-map_chapters".to_string());
+    args.push("0".to_string());
     args.push(output.to_string_lossy().to_string());
-    run_ffmpeg_at(
-        &args,
-        if mode == "burn-in" {
-            "Burned-in export"
-        } else {
-            "Video export"
-        },
-        if mode == "burn-in" { Some(work) } else { None },
-    )?;
+    run_ffmpeg(&args, "Video export")?;
     let bytes = std::fs::metadata(output)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
@@ -662,7 +595,6 @@ fn export_blocking(
             .to_string(),
         path: Some(output.to_string_lossy().to_string()),
         bytes,
-        mode: mode.to_string(),
         warnings,
     })
 }
@@ -675,23 +607,11 @@ pub async fn media_export_video(
     request: VideoExportRequest,
 ) -> Result<VideoExportResult, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    let extension = if request.container == "mp4" {
-        "mp4"
-    } else {
-        "mkv"
-    };
     let picked = app
         .dialog()
         .file()
         .set_file_name(&request.suggested_name)
-        .add_filter(
-            if extension == "mp4" {
-                "MP4 video"
-            } else {
-                "Matroska video"
-            },
-            &[extension],
-        )
+        .add_filter("Matroska video", &["mkv"])
         .blocking_save_file();
     let Some(picked) = picked else {
         return Ok(VideoExportResult {
@@ -699,7 +619,6 @@ pub async fn media_export_video(
             name: request.suggested_name.clone(),
             path: None,
             bytes: 0,
-            mode: request.mode.clone(),
             warnings: Vec::new(),
         });
     };
@@ -707,7 +626,7 @@ pub async fn media_export_video(
         picked
             .into_path()
             .map_err(|error| format!("Could not resolve the export path: {error}"))?,
-        extension,
+        "mkv",
     );
     if output == source {
         return Err("Choose a new file; the source video cannot be overwritten.".to_string());
@@ -902,8 +821,6 @@ mod tests {
                 subtitle_text: "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.20,0:00:01.70,Default,,0,0,0,,Replaced\n".to_string(),
                 subtitle_format: "ass".to_string(),
                 title: "Test export".to_string(),
-                mode: "softsub".to_string(),
-                container: "mkv".to_string(),
                 suggested_name: "out.mkv".to_string(),
                 replace_subtitle_index: Some(subtitle_index),
                 keep_existing_subtitles: true,
@@ -936,73 +853,6 @@ mod tests {
                 .count(),
             1
         );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn burns_in_subtitles_to_mp4() {
-        let Some((ffmpeg, ffprobe)) = sidecars() else {
-            return;
-        };
-        std::env::set_var("FFMPEG_PATH", &ffmpeg);
-        std::env::set_var("FFPROBE_PATH", &ffprobe);
-        let root =
-            std::env::temp_dir().join(format!("subtitle-agent-burn-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.mkv");
-        ffmpeg_test(&[
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=navy:s=320x180:d=1",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:duration=1",
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            source.to_str().unwrap(),
-        ]);
-        let output = root.join("burned.mp4");
-        let result = export_blocking(
-            &source,
-            &output,
-            VideoExportRequest {
-                subtitle_text: "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,28,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.10,0:00:00.90,Default,,0,0,0,,Burned in\n".to_string(),
-                subtitle_format: "ass".to_string(),
-                title: "Burn test".to_string(),
-                mode: "burn-in".to_string(),
-                container: "mp4".to_string(),
-                suggested_name: "burned.mp4".to_string(),
-                replace_subtitle_index: None,
-                keep_existing_subtitles: false,
-                keep_existing_attachments: false,
-                subtitle_stream_indices: None,
-                attachment_stream_indices: None,
-                subtitle_language: None,
-                fonts: Vec::<ExportFont>::new(),
-                audio_stream_index: None,
-            },
-            &root.join("work"),
-        )
-        .unwrap();
-        assert!(result.saved);
-        assert!(result.bytes > 0);
-        let info = inspect_path(&output).unwrap();
-        assert!(info.streams.iter().any(|stream| stream.kind == "video"));
-        assert_eq!(info.container, "mov,mp4,m4a,3gp,3g2,mj2");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

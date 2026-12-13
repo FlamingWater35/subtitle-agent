@@ -6,7 +6,6 @@ export type Dialog = 'settings' | 'export' | 'history' | null;
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
 export interface VideoExportPreset {
-  mode: 'softsub' | 'burn-in';
   replaceSubtitleIndex?: number | null;
   fontFamilies?: string[];
 }

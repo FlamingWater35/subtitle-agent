@@ -84,8 +84,6 @@ export class TauriMediaEngine implements MediaEnginePort {
         subtitleText: request.subtitleText,
         subtitleFormat: request.subtitleFormat,
         title: request.title,
-        mode: request.mode,
-        container: request.container,
         suggestedName: request.suggestedName,
         replaceSubtitleIndex: request.replaceSubtitleIndex ?? null,
         keepExistingSubtitles: request.keepExistingSubtitles,

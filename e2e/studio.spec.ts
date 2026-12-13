@@ -15,6 +15,7 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.getByText('LIBASS', { exact: true })).toBeVisible();
     await expect(page.locator('canvas.stage__jassub')).toHaveCount(1);
     await expect(page.getByText('PLATFORM 3', { exact: false }).first()).toBeVisible();
+    await expect(page.getByText('Demo project', { exact: true })).toBeVisible();
   });
 
   test('edits a line, undoes it, and redoes it', async ({ page }) => {
@@ -46,6 +47,7 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.locator('.modal')).toContainText('UTF-8');
     await page.getByRole('button', { name: /Video \+ subtitles/ }).click();
     await expect(page.getByRole('heading', { name: 'Export video with subtitles' })).toBeVisible();
+    await expect(page.getByText('Burned in', { exact: false })).toHaveCount(0);
     await expect(page.getByText('No source video is linked', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: /Export MKV/ })).toBeDisabled();
     await page.getByRole('button', { name: /Subtitle file/ }).click();
@@ -161,5 +163,7 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.locator('.workspace')).toBeVisible();
     await expect(page.locator('.grid__row')).toHaveCount(1);
     await expect(page.locator('.grid__row')).toContainText('Dropped line');
+    await expect(page.getByText('Suggested starting points')).toBeVisible();
+    await expect(page.getByText('Demo project', { exact: true })).toHaveCount(0);
   });
 });

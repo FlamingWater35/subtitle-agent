@@ -69,7 +69,6 @@ export interface AgentToolContext {
   createCheckpoint(label: string): Promise<{ id: string; label: string }>;
   loadEmbeddedSubtitle?(streamIndex: number): Promise<{ lineCount: number; format: string }>;
   openVideoExport?(preset: {
-    mode: 'softsub' | 'burn-in';
     replaceSubtitleIndex?: number | null;
     fontFamilies?: string[];
   }): Promise<void>;
@@ -871,7 +870,6 @@ const loadEmbeddedSubtitleTool: AgentToolDefinition<
 };
 
 const openVideoExportSchema = z.object({
-  mode: z.enum(['softsub', 'burn-in']).default('softsub'),
   replace_subtitle_index: z.number().int().min(0).nullable().optional(),
   font_families: z.array(z.string().min(1).max(120)).max(20).optional(),
 });
@@ -888,12 +886,12 @@ const openVideoExportTool: AgentToolDefinition<z.infer<typeof openVideoExportSch
       throw new Error('Video export is unavailable in this host.');
     }
     await ctx.openVideoExport({
-      mode: input.mode,
       replaceSubtitleIndex: input.replace_subtitle_index,
       fontFamilies: input.font_families,
     });
     return {
-      content: `Opened the ${input.mode === 'softsub' ? 'MKV softsub' : 'MP4 burn-in'} export plan for review. The output path is chosen by the user.`,
+      content:
+        'Opened the MKV softsub export plan for review. The output path is chosen by the user.',
     };
   },
 };

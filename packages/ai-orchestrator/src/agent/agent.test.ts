@@ -370,11 +370,10 @@ describe('agent tools', () => {
     };
     const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'open_video_export')!;
     const result = await tool.execute(
-      { mode: 'softsub', replace_subtitle_index: 2, font_families: ['Noto Sans JP'] },
+      { replace_subtitle_index: 2, font_families: ['Noto Sans JP'] },
       context,
     );
     expect(preset).toMatchObject({
-      mode: 'softsub',
       replaceSubtitleIndex: 2,
       fontFamilies: ['Noto Sans JP'],
     });

@@ -62,6 +62,7 @@ interface ProjectState {
   platform: PlatformPorts | null;
   hostKind: 'web' | 'tauri' | null;
   loaded: boolean;
+  isDemo: boolean;
   busy: boolean;
   busyLabel: string | null;
   projectName: string;
@@ -269,6 +270,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     platform: null,
     hostKind: null,
     loaded: false,
+    isDemo: false,
     busy: false,
     busyLabel: null,
     projectName: 'Untitled project',
@@ -316,6 +318,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       draftTimer && clearTimeout(draftTimer);
       set({
         loaded: true,
+        isDemo: true,
         busy: false,
         projectName: demo.projectName,
         fileName: demo.fileName,
@@ -390,6 +393,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         });
         set({
           loaded: true,
+          isDemo: false,
           busy: false,
           busyLabel: null,
           projectName: title,
@@ -480,6 +484,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         const duration = Math.max(durationOf(document), state.media?.durationMs ?? 0);
         set({
           loaded: true,
+          isDemo: false,
           projectName,
           subtitleName: file.name,
           embeddedSubtitleIndex: null,
@@ -546,6 +551,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           busy: false,
           busyLabel: null,
           loaded: true,
+          isDemo: false,
           document: parsed.value,
           subtitleName: `${base}-track-${streamIndex}.${extracted.format}`,
           embeddedSubtitleIndex: streamIndex,
@@ -590,6 +596,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       const media = draft.media ? { ...draft.media, playbackUrl: '' } : null;
       set({
         loaded: true,
+        isDemo: false,
         projectName: draft.projectName,
         fileName: draft.fileName,
         subtitleName: draft.subtitleName,
@@ -671,6 +678,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         releasePlayback = null;
         set({
           loaded: true,
+          isDemo: false,
           busy: false,
           busyLabel: null,
           projectName: parsed.projectName,
@@ -1041,6 +1049,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       history = new EditHistory();
       set({
         loaded: false,
+        isDemo: false,
         projectName: 'Untitled project',
         fileName: '',
         subtitleName: 'untitled.ass',

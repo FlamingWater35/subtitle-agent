@@ -567,7 +567,7 @@ export function SettingsModal() {
           ) : null}
           <div className="faint" style={{ fontSize: 9.5, marginTop: 4 }}>
             The bundled FFmpeg is immutable. Updates install into the app data directory and
-            are used by probing, frames, burn-in, and remuxing immediately.
+            are used by probing, frames, rendered checks, and remuxing immediately.
           </div>
         </section>
       ) : null}

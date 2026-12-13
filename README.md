@@ -24,8 +24,7 @@ assistant that can only see text. Subtitle Agent keeps both in one workspace:
 - **Everything local.** Media, fonts, source novels, projects, and keys stay on the
   machine. There is no account, cloud project, or telemetry.
 - **Finishing is part of editing.** Import an embedded subtitle track, edit it, add or
-  drop font attachments, and write a new MKV (softsub) or MP4 (burned in) without a
-  separate muxing tool.
+  drop font attachments, and write a new MKV with softsubs without a separate muxing tool.
 
 The Vite app runs today in a browser with the reference web adapter. The Tauri v2 host
 adds native dialogs, an OS keyring, a tokenized loopback media server, FFmpeg frame
@@ -81,8 +80,8 @@ Cargo build is clean.
    tool. The Send button is blocked before the first request if the model is not
    vision-capable.
 4. Use a template or ask for a concrete change. The agent can query pages of lines,
-   shift timing, inspect contact sheets, request a high-resolution frame, burn in the
-   current ASS for verification, edit batches, manage glossary entries and styles, and
+   shift timing, inspect contact sheets, request a high-resolution frame, render the
+   current ASS over a frame for verification, edit batches, manage glossary entries and styles, and
    inspect or load embedded subtitle tracks before preparing a final-video export.
 
 The demo project ships with two agent-touched sign lines so **Review 2 changes** and the
@@ -119,7 +118,7 @@ The React tree never imports `@tauri-apps/api`, calls FFmpeg, or touches a provi
   tokenized server.
 - FFprobe supplies resolution, FPS, codecs, duration, and embedded font names. FFmpeg
   extracts frames, composes contact sheets, detects scenes/silence, samples colors, and
-  burns in the current ASS for closed-loop verification.
+  renders the current ASS over a frame for closed-loop verification.
 - FFmpeg and FFprobe are bundled sidecars, resolved from a managed update copy first.
   See [docs/MEDIA_ENGINE.md](docs/MEDIA_ENGINE.md).
 - MKV/HEVC/AC3 sources are remuxed into a seekable H.264/AAC MP4 in the app cache, or
@@ -128,7 +127,7 @@ The React tree never imports `@tauri-apps/api`, calls FFmpeg, or touches a provi
   cache is pruned to 1.5 GB.
 - The export dialog reads absolute stream indexes with ffprobe, can replace or retain
   embedded subtitle tracks, extracts font attachments for preview, and muxes the edited
-  ASS plus selected fonts into MKV. Burn-in renders through libass to MP4. See
+  ASS plus selected fonts into MKV. See
   [docs/MEDIA_EXPORT.md](docs/MEDIA_EXPORT.md).
 - Settings → Media engine shows the active binary, source, and version, checks a signed
   manifest, and installs a managed update atomically with SHA-256 verification.
@@ -138,7 +137,7 @@ The React tree never imports `@tauri-apps/api`, calls FFmpeg, or touches a provi
 1. Local scene-change and silence index (zero model tokens).
 2. Up to 12 frames tiled into one contact sheet, with timestamps and frame metadata.
 3. A single timestamped crop with optional 10% coordinate grid and color sample.
-4. Burn-in verification capped at three retries per sign.
+4. Rendered-frame verification capped at three retries per sign.
 
 Old image payloads are compacted out of long sessions while their text summaries remain.
 
@@ -158,8 +157,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - Playwright covers launcher → demo → libass canvas → line edit/undo/redo → export →
   settings → transport/keyboard focus → dragged `\pos` handle → dropped ASS import.
 - Rust tests cover HTTP Range parsing, playback codec policy, FFmpeg manifest
-  checksums/versions, embedded stream parsing, font extraction, softsub muxing, burn-in,
-  and SQLite FTS search. `cargo check` verifies every command.
+  checksums/versions, embedded stream parsing, font extraction, softsub muxing, and
+  SQLite FTS search. `cargo check` verifies every command.
 - `tests/architecture.test.ts` fails if core/agent code imports DOM, Node, or Tauri, or if
   React reaches around the ports.
 
@@ -184,7 +183,7 @@ This is the initial vertical slice, and it is deliberately honest about its edge
   providers, the bounded tool loop, glossary locking, source ingestion and hybrid RAG,
   desktop keyring/media/font/RAG commands, Playwright coverage.
 - Desktop requires local FFmpeg: probing media, frame extraction, contact sheets,
-  waveform, scene analysis, burn-in verification, and remux/proxy playback. The web
+  waveform, scene analysis, frame-render verification, and remux/proxy playback. The web
   build falls back to a lazily loaded `ffmpeg.wasm` remuxer for MKV/AVI and unsupported
   codecs; see [docs/WEB_MEDIA.md](docs/WEB_MEDIA.md).
 - Added after the first cut: bundled FFmpeg sidecars for Windows/Linux/macOS, managed

@@ -57,6 +57,9 @@ export function PlayerStage() {
 
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const seekTargetRef = useRef<number | null>(null);
+  const seekTimerRef = useRef<number | null>(null);
+  const resumeAfterScrubRef = useRef(false);
   const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
   const [dragMs, setDragMs] = useState<number | null>(null);
   const draggingRef = useRef(false);
@@ -64,6 +67,48 @@ export function PlayerStage() {
   const [jassubStatus, setJassubStatus] = useState<JassubStatus>('loading');
   const [videoReady, setVideoReady] = useState(false);
   const synthetic = !playbackUrl;
+
+  const clearSeekTarget = () => {
+    seekTargetRef.current = null;
+    if (seekTimerRef.current !== null) {
+      window.clearTimeout(seekTimerRef.current);
+      seekTimerRef.current = null;
+    }
+  };
+
+  const settleSeek = () => {
+    clearSeekTarget();
+    const video = videoRef.current;
+    if (video && usePlaybackStore.getState().playing) {
+      void video.play().catch(() => usePlaybackStore.getState().pause());
+    }
+  };
+
+  const seekTo = (ms: number, resume: boolean) => {
+    const next = Math.max(0, Math.min(durationMs, Math.round(ms)));
+    seekTargetRef.current = next;
+    seek(next);
+    const video = videoRef.current;
+    if (!video || synthetic) {
+      seekTargetRef.current = null;
+      return;
+    }
+    try {
+      video.currentTime = next / 1000;
+    } catch {
+      // The next metadata/frame event retries; keep the store value.
+    }
+    if (resume) {
+      void video.play().catch(() => usePlaybackStore.getState().pause());
+    }
+    if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+    seekTimerRef.current = window.setTimeout(settleSeek, 1500);
+  };
+
+  useEffect(() => {
+    clearSeekTarget();
+    return clearSeekTarget;
+  }, [playbackUrl]);
 
   useEffect(() => {
     const element = stageRef.current;
@@ -104,9 +149,11 @@ export function PlayerStage() {
             video.pause();
           }
           if (now - lastEmit > 45) {
-            const next = Math.round(video.currentTime * 1000);
-            if (Number.isFinite(next)) {
-              usePlaybackStore.setState({ currentMs: Math.max(0, Math.min(state.durationMs, next)) });
+            if (seekTargetRef.current === null && !video.seeking) {
+              const next = Math.round(video.currentTime * 1000);
+              if (Number.isFinite(next)) {
+                usePlaybackStore.setState({ currentMs: Math.max(0, Math.min(state.durationMs, next)) });
+              }
             }
             lastEmit = now;
           }
@@ -121,13 +168,17 @@ export function PlayerStage() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || synthetic) return;
+    if (seekTargetRef.current !== null) return;
     const target = currentMs / 1000;
     if (Number.isFinite(target) && Math.abs(video.currentTime - target) > 0.22) {
+      seekTargetRef.current = currentMs;
       try {
         video.currentTime = target;
       } catch {
         // Some formats reject a seek before metadata; the next frame retries.
       }
+      if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+      seekTimerRef.current = window.setTimeout(settleSeek, 1500);
     }
   }, [currentMs, synthetic, playbackUrl]);
 
@@ -166,10 +217,21 @@ export function PlayerStage() {
             src={playbackUrl}
             playsInline
             preload="metadata"
+            onSeeked={() => {
+              settleSeek();
+            }}
             onLoadedMetadata={(event) => {
               const duration = event.currentTarget.duration;
               if (Number.isFinite(duration) && duration > 0) {
                 usePlaybackStore.getState().setDuration(duration * 1000);
+              }
+              const pending = usePlaybackStore.getState().currentMs;
+              if (pending > 0 && Number.isFinite(pending)) {
+                try {
+                  event.currentTarget.currentTime = pending / 1000;
+                } catch {
+                  // Keep the store position; the next seek effect retries.
+                }
               }
               setVideoReady(true);
             }}
@@ -212,7 +274,7 @@ export function PlayerStage() {
               aria-label="Step back one frame"
               onClick={() => {
                 usePlaybackStore.getState().pause();
-                seek(currentMs - frameMs);
+                seekTo(currentMs - frameMs, false);
               }}
             >
               <SkipBack />
@@ -231,7 +293,7 @@ export function PlayerStage() {
               aria-label="Step forward one frame"
               onClick={() => {
                 usePlaybackStore.getState().pause();
-                seek(currentMs + frameMs);
+                seekTo(currentMs + frameMs, false);
               }}
             >
               <SkipForward />
@@ -291,6 +353,7 @@ export function PlayerStage() {
             tabIndex={0}
             onPointerDown={(event) => {
               draggingRef.current = true;
+              resumeAfterScrubRef.current = usePlaybackStore.getState().playing;
               event.currentTarget.setPointerCapture(event.pointerId);
               const next = timeFromPointer(event.clientX, event.currentTarget);
               dragMsRef.current = next;
@@ -309,18 +372,18 @@ export function PlayerStage() {
               dragMsRef.current = null;
               setDragMs(null);
               event.currentTarget.releasePointerCapture(event.pointerId);
-              if (next !== null) seek(next);
+              if (next !== null) seekTo(next, resumeAfterScrubRef.current);
             }}
             onPointerCancel={() => {
               const next = dragMsRef.current;
               draggingRef.current = false;
               dragMsRef.current = null;
               setDragMs(null);
-              if (next !== null) seek(next);
+              if (next !== null) seekTo(next, resumeAfterScrubRef.current);
             }}
             onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') seek(currentMs - frameMs);
-              if (event.key === 'ArrowRight') seek(currentMs + frameMs);
+              if (event.key === 'ArrowLeft') seekTo(currentMs - frameMs, false);
+              if (event.key === 'ArrowRight') seekTo(currentMs + frameMs, false);
             }}
           >
             <div className="scrub__rail">
