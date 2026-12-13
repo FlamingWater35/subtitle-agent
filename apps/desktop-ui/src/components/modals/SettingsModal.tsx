@@ -18,10 +18,11 @@ import {
 import {
   PROVIDER_PRESETS,
   createProviderConfig,
-  findModelPreset,
   getPreset,
+  listProviderModels,
   probeProvider,
   type ProviderConfig,
+  type ProviderModel,
   type ProviderPreset,
 } from '@subtitle-agent/ai-orchestrator';
 import type {
@@ -47,6 +48,9 @@ export function SettingsModal() {
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<ProviderProbeResult | null>(initial.probeResult);
   const [probeError, setProbeError] = useState<string | null>(initial.probeError);
+  const [models, setModels] = useState<ProviderModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const [engine, setEngine] = useState<MediaEngineStatus | null>(null);
   const [engineCheck, setEngineCheck] = useState<MediaEngineUpdateCheck | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
@@ -133,8 +137,6 @@ export function SettingsModal() {
   };
 
   const keyAvailable = hasKey || Boolean(apiKey.trim());
-  const custom = draft.preset === 'custom';
-
   const warnings = useMemo(() => {
     const list: string[] = [];
     if (!draft.baseUrl.trim()) list.push('Base URL is empty.');
@@ -147,28 +149,50 @@ export function SettingsModal() {
 
   const choosePreset = (preset: ProviderPreset) => {
     if (preset === draft.preset) return;
-    const presetDefinition = getPreset(preset);
-    const first = presetDefinition.models[0]!;
     setDraft(
       createProviderConfig(preset, {
-        modelId: first.id,
-        baseUrl: presetDefinition.defaultBaseUrl,
-        name: presetDefinition.label,
-        capabilities: { ...first.capabilities },
+        baseUrl: getPreset(preset).defaultBaseUrl,
+        name: getPreset(preset).label,
       }),
     );
+    setModels([]);
+    setModelsError(null);
     setProbe(null);
     setProbeError(null);
   };
 
-  const chooseModel = (modelId: string) => {
-    const preset = findModelPreset(draft.preset, modelId);
+  const applyModel = (modelId: string, model?: ProviderModel) => {
+    const contextLength = model?.contextLength;
     setDraft({
       ...draft,
       modelId,
-      capabilities: preset ? { ...preset.capabilities } : draft.capabilities,
+      capabilities: {
+        ...draft.capabilities,
+        ...(model?.supportsVision === undefined ? {} : { vision: model.supportsVision }),
+        ...(model?.supportsTools === undefined ? {} : { toolCalling: model.supportsTools }),
+        ...(contextLength && contextLength >= 8_000 ? { maxContextTokens: contextLength } : {}),
+      },
     });
     setProbe(null);
+    setProbeError(null);
+  };
+
+  const fetchModels = async () => {
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      const key = apiKey.trim() || (await platform.secrets.get(draft.apiKeyRef)) || '';
+      const result = await listProviderModels(draft, platform.http, key);
+      setModels(result);
+      if (result.length === 0) {
+        setModelsError('The endpoint returned no models. Check the base URL and API key.');
+      }
+    } catch (error) {
+      setModels([]);
+      setModelsError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setModelsLoading(false);
+    }
   };
 
   const runProbe = async () => {
@@ -256,13 +280,7 @@ export function SettingsModal() {
               aria-pressed={draft.preset === preset.preset}
             >
               <div className="preset__name">{preset.label}</div>
-              <div className="preset__hint">
-                {preset.preset === 'custom'
-                  ? 'Ollama, vLLM, LM Studio'
-                  : preset.models.length === 1
-                    ? preset.models[0]!.label
-                    : `${preset.models.length} models`}
-              </div>
+              <div className="preset__hint">{preset.hint}</div>
             </button>
           ))}
         </div>
@@ -284,30 +302,73 @@ export function SettingsModal() {
               spellCheck={false}
             />
           </div>
-          <div className="field">
+          <div className="field span-2">
             <label htmlFor="settings-model">Model</label>
-            {custom ? (
+            <div className="model-field">
               <input
                 id="settings-model"
                 className="input input--mono"
                 value={draft.modelId}
                 onChange={(event) => setDraft({ ...draft, modelId: event.target.value })}
-                placeholder="qwen2.5-vl"
+                onBlur={() => {
+                  const match = models.find((model) => model.id === draft.modelId);
+                  if (match) applyModel(draft.modelId, match);
+                }}
+                placeholder="Type a model id, or fetch the endpoint's catalog"
                 spellCheck={false}
+                list="settings-model-options"
               />
-            ) : (
-              <select
-                id="settings-model"
-                className="input"
-                value={draft.modelId}
-                onChange={(event) => chooseModel(event.target.value)}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void fetchModels()}
+                disabled={modelsLoading || !draft.baseUrl.trim() || (definition.requiresApiKey && !keyAvailable)}
               >
-                {definition.models.map((model) => (
+                {modelsLoading ? <Loader2 className="spin" /> : <RefreshCw />}
+                {modelsLoading ? 'Fetching…' : 'Fetch models'}
+              </button>
+              <datalist id="settings-model-options">
+                {models.map((model) => (
                   <option value={model.id} key={model.id}>
-                    {model.label}
+                    {model.name}
+                  </option>
+                ))}
+              </datalist>
+            </div>
+            {models.length > 0 ? (
+              <select
+                className="input model-field__catalog"
+                aria-label="Fetched models"
+                value=""
+                onChange={(event) => {
+                  const model = models.find((candidate) => candidate.id === event.target.value);
+                  if (model) applyModel(model.id, model);
+                }}
+              >
+                <option value="">
+                  {models.length} fetched {models.length === 1 ? 'model' : 'models'} — choose one
+                </option>
+                {models.map((model) => (
+                  <option value={model.id} key={model.id}>
+                    {model.id}
+                    {model.supportsVision === false ? ' · no vision' : ''}
+                    {model.contextLength ? ` · ${Math.round(model.contextLength / 1000)}k ctx` : ''}
                   </option>
                 ))}
               </select>
+            ) : null}
+            {modelsError ? (
+              <span className="faint" style={{ color: 'var(--warn)', fontSize: '0.5625rem' }}>
+                {modelsError}
+              </span>
+            ) : models.length > 0 ? (
+              <span className="faint" style={{ fontSize: '0.5625rem' }}>
+                Choose a fetched model or paste any model id this endpoint accepts.
+              </span>
+            ) : (
+              <span className="faint" style={{ fontSize: '0.5625rem' }}>
+                No bundled model list: type an id or fetch what this endpoint exposes.
+              </span>
             )}
           </div>
           <div className="field">
@@ -358,36 +419,34 @@ export function SettingsModal() {
             />
           </div>
         </div>
-        {custom ? (
-          <div className="form-grid" style={{ marginTop: 9 }}>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={draft.capabilities.vision}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    capabilities: { ...draft.capabilities, vision: event.target.checked },
-                  })
-                }
-              />
-              Require vision support
-            </label>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={draft.capabilities.toolCalling}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    capabilities: { ...draft.capabilities, toolCalling: event.target.checked },
-                  })
-                }
-              />
-              Tool calling supported
-            </label>
-          </div>
-        ) : null}
+        <div className="form-grid" style={{ marginTop: 9 }}>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={draft.capabilities.vision}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  capabilities: { ...draft.capabilities, vision: event.target.checked },
+                })
+              }
+            />
+            Vision input supported
+          </label>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={draft.capabilities.toolCalling}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  capabilities: { ...draft.capabilities, toolCalling: event.target.checked },
+                })
+              }
+            />
+            Tool calling supported
+          </label>
+        </div>
       </section>
 
       <section className="form-section">

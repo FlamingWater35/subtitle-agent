@@ -430,14 +430,13 @@ button.chip:hover:not(:disabled) {
   width: 27px;
   height: 27px;
   border-radius: 6px;
-  background: var(--cue);
-  color: var(--ink);
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 0.75rem;
-  letter-spacing: -0.06em;
+  overflow: hidden;
+}
+
+.brand__mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .brand__name {
@@ -3564,6 +3563,27 @@ body.is-scrubbing * {
 
 .form-grid .span-2 {
   grid-column: span 2;
+}
+
+.model-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.model-field .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.model-field .btn {
+  flex: 0 0 auto;
+  height: 27px;
+}
+
+.model-field__catalog {
+  margin-top: 4px;
 }
 
 .form-note {

@@ -143,10 +143,14 @@ Adapters normalize three wire formats to one internal message/content-block mode
 - Anthropic Messages (`/v1/messages`, tool_use/tool_result blocks, base64 images).
 - Gemini `generateContent` (`functionCall/functionResponse`, inlineData images).
 
-The registry carries `vision`, `toolCalling`, `maxContextTokens`, and
-`maxImagesPerTurn`. A turn is blocked before any network call if vision is required and
-the selected model is not marked vision-capable. Custom endpoints get a "test vision &
-tools" probe (16×16 PNG + no-op tool).
+The registry carries no model presets. A model arrives either as a typed id or from
+`GET /models` on the configured endpoint (OpenAI/OpenRouter/custom), `/v1/models`
+(Anthropic), or `/v1beta/models` (Gemini); OpenRouter and Gemini contribute context,
+vision, and tool metadata when they expose it. The registry still carries `vision`,
+`toolCalling`, `maxContextTokens`, and `maxImagesPerTurn`, with editable switches for
+endpoints that do not describe capabilities. A turn is blocked before any network call
+if vision is required and the selected model is not marked vision-capable. Every
+endpoint can be checked with the "test vision & tools" probe (16×16 PNG + no-op tool).
 
 Retries: 429/5xx/network with exponential backoff and jitter, max 4, abort-aware.
 401/403 and content-filter refusals surface as actionable UI states, not crashes.
@@ -236,6 +240,9 @@ gutter. Large yellow fills are limited to one primary button per screen and the 
 - Film perforation motif appears only on the timeline strip and section headers, never as
   decoration everywhere.
 - Status dots and left gutters encode state; icons are 16 px stroke icons.
+- **Mark.** A graphite rounded tile holding a yellow film gate, two caption lines, and a
+  second cue below it. The same geometry is used at 27 px in `BrandMark` and at every
+  installer icon size; no lettering that turns to mush at 32 px.
 
 **Motion**
 
@@ -249,7 +256,9 @@ gutter. Large yellow fills are limited to one primary button per screen and the 
 edge, three explicit slots (video required, subtitle optional, source optional), format
 choice, and a compact recent-projects rail. The provider health pill is honest: green
 "Vision ready", yellow "Configure a vision model", red "Key rejected". A "Load studio
-demo" link opens a fully populated project for evaluation.
+demo" link opens a fully populated project for evaluation. Recent sessions reopen the
+saved desktop path directly; the browser asks for the file only after an explicit
+"Choose video" action, because it cannot retain a local handle across reloads.
 
 **Workspace.** Four zones:
 

@@ -1,5 +1,6 @@
 export * from './providers/types.js';
 export * from './providers/registry.js';
+export * from './providers/models.js';
 export * from './providers/openai-compat.js';
 export * from './providers/anthropic.js';
 export * from './providers/gemini.js';

@@ -94,6 +94,7 @@ interface ProjectState {
   openDemo(): Promise<void>;
   openVideo(): Promise<void>;
   openVideoFromRef(file: FileRef): Promise<void>;
+  openRecentProject(project: RecentProject): Promise<void>;
   importSubtitle(): Promise<void>;
   importSubtitleFromRef(file: FileRef, silent: boolean): Promise<void>;
   openEmbeddedSubtitle(
@@ -373,6 +374,46 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       const file = await platform.files.pickVideo();
       if (!file) return;
       await get().openVideoFromRef(file);
+    },
+
+    async openRecentProject(project) {
+      if (project.id === DEMO_RECENT.id) {
+        await get().openDemo();
+        return;
+      }
+      const { platform } = get();
+      if (!platform) return;
+      if (!project.path) {
+        useUiStore.getState().pushToast({
+          title: 'Reconnect this session',
+          message:
+            'The browser cannot reopen a local file without your permission. Choose the video once to restore the session.',
+          tone: 'info',
+          actionLabel: 'Choose video',
+          onAction: () => void get().openVideo(),
+        });
+        return;
+      }
+      try {
+        const file = await platform.files.openRecent(project);
+        if (!file) {
+          useUiStore.getState().pushToast({
+            title: 'That video moved',
+            message: `${project.name} is no longer at the saved path. Choose it from its new location.`,
+            tone: 'warning',
+            actionLabel: 'Choose video',
+            onAction: () => void get().openVideo(),
+          });
+          return;
+        }
+        await get().openVideoFromRef(file);
+      } catch (error) {
+        toast(
+          'Could not reopen that session',
+          error instanceof Error ? error.message : String(error),
+          'error',
+        );
+      }
     },
 
     async openVideoFromRef(file: FileRef) {

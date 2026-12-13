@@ -28,6 +28,7 @@ export function LauncherScreen() {
   const recent = useProjectStore((state) => state.recent);
   const openDemo = useProjectStore((state) => state.openDemo);
   const openVideo = useProjectStore((state) => state.openVideo);
+  const openRecentProject = useProjectStore((state) => state.openRecentProject);
   const openVideoFromRef = useProjectStore((state) => state.openVideoFromRef);
   const importSubtitle = useProjectStore((state) => state.importSubtitle);
   const importSubtitleFromRef = useProjectStore((state) => state.importSubtitleFromRef);
@@ -130,6 +131,8 @@ export function LauncherScreen() {
                   <>
                     <strong>{health.label}</strong> · API key required
                   </>
+                ) : !health.model ? (
+                  'Model required'
                 ) : !health.vision ? (
                   'Vision required'
                 ) : (
@@ -168,10 +171,7 @@ export function LauncherScreen() {
                 type="button"
                 key={project.id}
                 className={`recent${project.id === 'demo-episode-01' ? ' recent--active' : ''}`}
-                onClick={() => {
-                  if (project.id === 'demo-episode-01') void openDemo();
-                  else void openVideo();
-                }}
+                onClick={() => void (project.id === 'demo-episode-01' ? openDemo() : openRecentProject(project))}
                 title={project.path ?? 'Demo project'}
               >
                 <span className="recent__title">{project.name}</span>

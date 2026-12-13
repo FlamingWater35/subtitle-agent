@@ -59,6 +59,10 @@ test.describe('launcher and demo workspace', () => {
     await page.locator('.topbar .icon-btn[aria-label="Settings"]').click();
     await expect(page.getByRole('heading', { name: 'Agent connection' })).toBeVisible();
     await expect(page.locator('.modal').getByText('Google Gemini', { exact: true }).first()).toBeVisible();
+    const fetchModels = page.locator('.modal').getByRole('button', { name: /Fetch models/i });
+    await expect(fetchModels).toBeVisible();
+    await expect(fetchModels).toBeDisabled();
+    await expect(page.locator('#settings-model')).toHaveValue('');
     await expect(page.locator('.modal').getByRole('button', { name: /Test vision/i })).toBeVisible();
   });
 

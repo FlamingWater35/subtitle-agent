@@ -4,21 +4,14 @@ import { OpenAiCompatibleProvider } from './openai-compat.js';
 import { AnthropicProvider } from './anthropic.js';
 import { GeminiProvider } from './gemini.js';
 
-export interface ModelPreset {
-  id: string;
-  label: string;
-  capabilities: ProviderCapabilities;
-  pricing?: { inputPerMillion: number; outputPerMillion: number };
-}
-
 export interface ProviderPresetDefinition {
   preset: ProviderPreset;
   label: string;
+  hint: string;
   defaultBaseUrl: string;
   apiKeyHint: string;
   requiresApiKey: boolean;
   docsUrl: string;
-  models: ModelPreset[];
 }
 
 export const DEFAULT_CAPABILITIES: ProviderCapabilities = {
@@ -28,125 +21,51 @@ export const DEFAULT_CAPABILITIES: ProviderCapabilities = {
   maxImagesPerTurn: 4,
 };
 
-const vision = (maxContextTokens = 200_000, maxImagesPerTurn = 8): ProviderCapabilities => ({
-  vision: true,
-  toolCalling: true,
-  maxContextTokens,
-  maxImagesPerTurn,
-});
-
 export const PROVIDER_PRESETS: ProviderPresetDefinition[] = [
   {
     preset: 'openai',
     label: 'OpenAI',
+    hint: 'Official API',
     defaultBaseUrl: 'https://api.openai.com/v1',
     apiKeyHint: 'sk-…',
     requiresApiKey: true,
     docsUrl: 'https://platform.openai.com/api-keys',
-    models: [
-      {
-        id: 'gpt-4.1',
-        label: 'GPT-4.1',
-        capabilities: vision(1_000_000, 8),
-        pricing: { inputPerMillion: 2, outputPerMillion: 8 },
-      },
-      {
-        id: 'gpt-4o',
-        label: 'GPT-4o',
-        capabilities: vision(128_000, 8),
-        pricing: { inputPerMillion: 2.5, outputPerMillion: 10 },
-      },
-      {
-        id: 'o4-mini',
-        label: 'o4-mini',
-        capabilities: vision(200_000, 8),
-        pricing: { inputPerMillion: 1.1, outputPerMillion: 4.4 },
-      },
-    ],
   },
   {
     preset: 'anthropic',
     label: 'Anthropic',
+    hint: 'Claude Messages API',
     defaultBaseUrl: 'https://api.anthropic.com',
     apiKeyHint: 'sk-ant-…',
     requiresApiKey: true,
     docsUrl: 'https://console.anthropic.com/settings/keys',
-    models: [
-      {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
-        capabilities: vision(200_000, 20),
-        pricing: { inputPerMillion: 3, outputPerMillion: 15 },
-      },
-      {
-        id: 'claude-opus-4-5',
-        label: 'Claude Opus 4.5',
-        capabilities: vision(200_000, 20),
-        pricing: { inputPerMillion: 15, outputPerMillion: 75 },
-      },
-    ],
   },
   {
     preset: 'gemini',
     label: 'Google Gemini',
+    hint: 'Google AI Studio',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     apiKeyHint: 'AIza…',
     requiresApiKey: true,
     docsUrl: 'https://aistudio.google.com/apikey',
-    models: [
-      {
-        id: 'gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash',
-        capabilities: vision(1_000_000, 16),
-        pricing: { inputPerMillion: 0.3, outputPerMillion: 2.5 },
-      },
-      {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro',
-        capabilities: vision(1_000_000, 16),
-        pricing: { inputPerMillion: 1.25, outputPerMillion: 10 },
-      },
-    ],
   },
   {
     preset: 'openrouter',
     label: 'OpenRouter',
+    hint: 'Multi-provider catalog',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     apiKeyHint: 'sk-or-…',
     requiresApiKey: true,
     docsUrl: 'https://openrouter.ai/keys',
-    models: [
-      {
-        id: 'google/gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash (OpenRouter)',
-        capabilities: vision(1_000_000, 16),
-      },
-      {
-        id: 'anthropic/claude-sonnet-4.5',
-        label: 'Claude Sonnet 4.5 (OpenRouter)',
-        capabilities: vision(200_000, 20),
-      },
-    ],
   },
   {
     preset: 'custom',
     label: 'Custom OpenAI-compatible',
+    hint: 'Ollama, vLLM, LM Studio',
     defaultBaseUrl: 'http://localhost:11434/v1',
     apiKeyHint: 'Optional for local endpoints',
     requiresApiKey: false,
     docsUrl: '',
-    models: [
-      {
-        id: 'qwen2.5-vl',
-        label: 'Qwen 2.5 VL (local)',
-        capabilities: vision(128_000, 4),
-      },
-      {
-        id: 'llava',
-        label: 'LLaVA (local)',
-        capabilities: { vision: true, toolCalling: false, maxContextTokens: 32_000, maxImagesPerTurn: 2 },
-      },
-    ],
   },
 ];
 
@@ -159,33 +78,24 @@ export function createProviderConfig(
   overrides: Partial<ProviderConfig> = {},
 ): ProviderConfig {
   const definition = getPreset(preset);
-  const first = definition.models[0]!;
   return {
     id: overrides.id ?? `provider_${preset}`,
     name: overrides.name ?? definition.label,
     preset,
     baseUrl: overrides.baseUrl ?? definition.defaultBaseUrl,
     apiKeyRef: overrides.apiKeyRef ?? `provider:${preset}:key`,
-    modelId: overrides.modelId ?? first.id,
-    capabilities: overrides.capabilities ?? { ...first.capabilities },
+    modelId: overrides.modelId ?? '',
+    capabilities: overrides.capabilities ?? { ...DEFAULT_CAPABILITIES },
   };
 }
 
-export function findModelPreset(preset: ProviderPreset, modelId: string): ModelPreset | null {
-  return getPreset(preset).models.find((model) => model.id === modelId) ?? null;
-}
-
 export function estimateCostUsd(
-  config: Pick<ProviderConfig, 'preset' | 'modelId'>,
-  inputTokens: number,
-  outputTokens: number,
+  _config: Pick<ProviderConfig, 'preset' | 'modelId'>,
+  _inputTokens: number,
+  _outputTokens: number,
 ): number | undefined {
-  const model = findModelPreset(config.preset, config.modelId);
-  if (!model?.pricing) return undefined;
-  return (
-    (inputTokens / 1_000_000) * model.pricing.inputPerMillion +
-    (outputTokens / 1_000_000) * model.pricing.outputPerMillion
-  );
+  // Models are user-defined now, so the app cannot assume a provider price.
+  return undefined;
 }
 
 export function createProviderAdapter(

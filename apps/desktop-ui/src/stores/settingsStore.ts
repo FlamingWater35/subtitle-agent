@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import {
   PROVIDER_PRESETS,
   createProviderConfig,
-  findModelPreset,
   getPreset,
   preflightProvider,
   probeProvider,
@@ -22,7 +21,6 @@ interface StoredProvider {
 
 function defaultConfig(): ProviderConfig {
   return createProviderConfig('gemini', {
-    modelId: 'gemini-2.5-flash',
     name: 'Google Gemini',
   });
 }
@@ -108,15 +106,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setPreset(preset) {
     const definition = getPreset(preset);
-    const first = definition.models[0]!;
     const config: ProviderConfig = {
       ...get().config,
       preset,
       name: definition.label,
       baseUrl: definition.defaultBaseUrl,
-      modelId: first.id,
+      modelId: '',
       apiKeyRef: `provider:${preset}:key`,
-      capabilities: { ...first.capabilities },
+      capabilities: {
+        vision: true,
+        toolCalling: true,
+        maxContextTokens: 128_000,
+        maxImagesPerTurn: 8,
+      },
     };
     set({ config, hasKey: false, probeResult: null, probeError: null });
     const platform = useProjectStore.getState().platform;
@@ -131,11 +133,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setModel(modelId) {
     const config = get().config;
-    const preset = findModelPreset(config.preset, modelId);
     const next: ProviderConfig = {
       ...config,
       modelId,
-      ...(preset ? { capabilities: { ...preset.capabilities } } : {}),
     };
     set({ config: next, probeResult: null, probeError: null });
     persist(next, get().maxSteps);

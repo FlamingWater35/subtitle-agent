@@ -79,7 +79,9 @@ Cargo build is clean.
 
 1. Open **Settings** and choose a provider: OpenAI, Anthropic, Google Gemini, OpenRouter,
    or any OpenAI-compatible endpoint (Ollama, vLLM, LM Studio).
-2. Choose a vision-capable model and save an API key. Keys are stored through the
+2. Add the model id this endpoint accepts, or press **Fetch models** to list its
+   catalog. No model list is bundled. The capability switches stay editable because
+   not every endpoint describes vision or tool support; save an API key. Keys are stored through the
    platform secret store: the OS keyring on desktop, AES-GCM WebCrypto on web. Project
    JSON only carries a key reference.
 3. Run **Test vision & tool call** to probe the endpoint with a tiny image and a no-op

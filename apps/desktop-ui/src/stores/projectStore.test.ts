@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FileRef, PlatformPorts } from '@subtitle-agent/platform-ports';
+import type { FileRef, PlatformPorts, RecentProject } from '@subtitle-agent/platform-ports';
 import { useProjectStore } from './projectStore.js';
 
 const video: FileRef = {
@@ -94,5 +94,42 @@ describe('embedded subtitle loading', () => {
 
     expect(result).toBeNull();
     expect(useProjectStore.getState().document).toBe(before);
+  });
+});
+
+describe('recent sessions', () => {
+  const recent: RecentProject = {
+    id: 'recent-1',
+    name: 'episode-01.mkv',
+    path: 'C:\\media\\episode-01.mkv',
+    lastOpenedAt: 2,
+    format: 'ass',
+    durationMs: 60_000,
+    lineCount: 10,
+  };
+
+  it('reopens a desktop path directly instead of showing the file picker', async () => {
+    const openRecent = vi.fn().mockResolvedValue(video);
+    const reopen = vi.fn().mockResolvedValue(undefined);
+    useProjectStore.setState({
+      platform: { files: { openRecent } } as unknown as PlatformPorts,
+      openVideoFromRef: reopen,
+    });
+
+    await useProjectStore.getState().openRecentProject(recent);
+
+    expect(openRecent).toHaveBeenCalledWith(recent);
+    expect(reopen).toHaveBeenCalledWith(video);
+  });
+
+  it('does not invoke the picker for a browser recent with no path', async () => {
+    const openRecent = vi.fn();
+    useProjectStore.setState({
+      platform: { files: { openRecent } } as unknown as PlatformPorts,
+    });
+
+    await useProjectStore.getState().openRecentProject({ ...recent, path: null });
+
+    expect(openRecent).not.toHaveBeenCalled();
   });
 });

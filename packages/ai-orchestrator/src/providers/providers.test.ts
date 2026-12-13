@@ -1,10 +1,11 @@
-﻿import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HttpClientPort, HttpRequestInit, HttpResponseLike } from '@subtitle-agent/platform-ports';
 import { OpenAiCompatibleProvider } from './openai-compat.js';
 import { AnthropicProvider } from './anthropic.js';
 import { GeminiProvider } from './gemini.js';
 import { withRetry } from './retry.js';
 import { preflightProvider, createProviderConfig } from './registry.js';
+import { listProviderModels } from './models.js';
 import { ProviderError, type ChatMessage } from './types.js';
 
 interface RecordedRequest {
@@ -255,6 +256,7 @@ describe('retry policy', () => {
 describe('provider preflight', () => {
   it('rejects text-only models and missing keys', () => {
     const config = createProviderConfig('custom', {
+      modelId: 'text-model',
       capabilities: { vision: false, toolCalling: true, maxContextTokens: 32_000, maxImagesPerTurn: 0 },
     });
     expect(preflightProvider(config, true).ok).toBe(false);
@@ -266,3 +268,94 @@ describe('provider preflight', () => {
   });
 });
 
+describe('provider model catalog', () => {
+  it('lists OpenAI-compatible models from the configured base URL', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({ data: [{ id: 'gpt-a' }, { id: 'gpt-b' }] }),
+    );
+    const config = createProviderConfig('openai', { baseUrl: 'https://example.test/v1' });
+    const models = await listProviderModels(config, http, 'secret');
+
+    expect(http.requests[0]?.url).toBe('https://example.test/v1/models');
+    expect(http.requests[0]?.init.headers?.authorization).toBe('Bearer secret');
+    expect(models.map((model) => model.id)).toEqual(['gpt-a', 'gpt-b']);
+  });
+
+  it('keeps OpenRouter modality and tool metadata', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        data: [
+          {
+            id: 'vision/model',
+            name: 'Vision Model',
+            context_length: 200_000,
+            architecture: { input_modalities: ['text', 'image'] },
+            supported_parameters: ['tools'],
+          },
+          {
+            id: 'text/model',
+            architecture: { input_modalities: ['text'] },
+            supported_parameters: [],
+          },
+        ],
+      }),
+    );
+    const config = createProviderConfig('openrouter', { baseUrl: 'https://openrouter.test/api/v1' });
+    const models = await listProviderModels(config, http, 'secret');
+
+    expect(models[0]).toMatchObject({
+      id: 'vision/model',
+      supportsVision: true,
+      supportsTools: true,
+      contextLength: 200_000,
+    });
+    expect(models[1]).toMatchObject({ id: 'text/model', supportsVision: false, supportsTools: false });
+  });
+
+  it('lists Anthropic models with the Messages API headers', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({ data: [{ id: 'claude-test', display_name: 'Claude Test' }] }),
+    );
+    const config = createProviderConfig('anthropic', { baseUrl: 'https://api.anthropic.test' });
+    const models = await listProviderModels(config, http, 'key');
+
+    expect(http.requests[0]?.url).toContain('https://api.anthropic.test/v1/models?');
+    expect(http.requests[0]?.init.headers?.['x-api-key']).toBe('key');
+    expect(models[0]).toMatchObject({ id: 'claude-test', name: 'Claude Test', supportsVision: true });
+  });
+
+  it('lists Gemini models and strips the models/ prefix', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        models: [
+          {
+            name: 'models/gemini-test',
+            displayName: 'Gemini Test',
+            inputTokenLimit: 1_000_000,
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/embedding-test',
+            supportedGenerationMethods: ['embedContent'],
+          },
+        ],
+      }),
+    );
+    const config = createProviderConfig('gemini', { baseUrl: 'https://gemini.test' });
+    const models = await listProviderModels(config, http, 'key');
+
+    expect(http.requests[0]?.url).toContain('/v1beta/models?key=key');
+    expect(models).toHaveLength(1);
+    expect(models[0]).toMatchObject({ id: 'gemini-test', name: 'Gemini Test', contextLength: 1_000_000 });
+  });
+
+  it('surfaces provider errors with their status', async () => {
+    const http = new MockHttp(() => jsonResponse({ error: { message: 'bad key' } }, 401));
+    const config = createProviderConfig('openai', { baseUrl: 'https://example.test/v1' });
+
+    await expect(listProviderModels(config, http, 'bad')).rejects.toMatchObject({
+      name: 'ProviderError',
+      status: 401,
+    });
+  });
+});
