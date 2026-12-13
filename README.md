@@ -41,6 +41,7 @@ npm install
 npx playwright install firefox   # once, for e2e
 npm run dev            # http://localhost:5173 — web adapter + studio demo
 npm run tauri:dev      # desktop shell (requires Rust + Tauri prerequisites)
+npm run dev:windows    # desktop shell when the workspace path breaks WebView2
 ```
 
 Open **Open the demo project** to explore the full editing workspace without a video or
@@ -55,6 +56,7 @@ subtitle canvas, timeline, diff review, glossary, export, and shortcuts all work
 | `npm run typecheck` | Strict TypeScript, no emit |
 | `npm run check` | Typecheck + tests + production UI build |
 | `npm run check:rust` | `cargo check` for the desktop host |
+| `npm run dev:windows` | `tauri dev` with the build output in `%LOCALAPPDATA%\subtitle-agent-target` |
 | `npm run e2e` | Playwright flows against the Vite app |
 | `npm run build:ui` | Production UI bundle |
 | `npm run ffmpeg:ensure` | Fetch FFmpeg/FFprobe sidecars for this target |

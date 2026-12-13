@@ -28,6 +28,7 @@
     "fonts:sync": "node scripts/sync-google-fonts.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
+    "dev:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-windows.ps1",
     "tauri:build": "tauri build",
     "e2e": "playwright test"
   },

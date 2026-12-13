@@ -48,6 +48,7 @@ npm run check            # typecheck + tests + production UI build
 npm run check:rust       # cargo check for the Tauri host
 npm run e2e              # Playwright (install browsers first if needed)
 npm run tauri:dev        # desktop app (requires Rust + Tauri prerequisites)
+npm run dev:windows      # tauri:dev with build output outside the workspace (WebView2 workaround)
 npm run tauri:build      # MSI/NSIS, AppImage/deb, or macOS bundle
 npm run ffmpeg:ensure    # fetch gitignored FFmpeg/FFprobe sidecars for this target
 npm run ffmpeg:manifest -- --version=9.1 --base-url=…  # release manifest

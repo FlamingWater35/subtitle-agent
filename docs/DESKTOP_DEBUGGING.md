@@ -48,6 +48,21 @@ Then inspect `http://127.0.0.1:9223/json` and evaluate commands through
 sidecar, the MKV remux path, byte ranges, and the updater without relying on a
 human clicking through WebView2.
 
+## Development build exits 101 before the startup log
+
+On this machine `npm run tauri:dev` can exit with code 101 before
+`startup: begin` is written, while the installed app starts normally. WebView2
+fails to create its environment when the debug executable lives under this
+workspace path. Build outside it:
+
+```powershell
+npm run dev:windows
+```
+
+The script sets `CARGO_TARGET_DIR=%LOCALAPPDATA%\subtitle-agent-target` and runs
+`tauri dev`. Tauri stages `ffmpeg`/`ffprobe` and `resources/ffmpeg` next to the
+debug binary in that directory, so the dev app has the same sidecars as before.
+
 ## Checking the release artifact
 
 ```bash
