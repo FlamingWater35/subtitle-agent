@@ -85,6 +85,12 @@ test.describe('launcher and demo workspace', () => {
     await page.locator('.grid__row', { hasText: 'PLATFORM 3' }).click();
     const handle = page.locator('.pos-editor__handle');
     await expect(handle).toBeVisible();
+    // Clicking a focusable row can scroll the workspace; keep the stage in view so
+    // the handle is measured at the position a user would actually grab.
+    await page.locator('.main-scroll').evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await page.waitForTimeout(100);
     const editor = page.getByRole('textbox', { name: /Text \/ override tags/ });
     const before = await editor.inputValue();
     const box = await handle.boundingBox();
@@ -111,13 +117,37 @@ test.describe('launcher and demo workspace', () => {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.65, box.y + box.height / 2, { steps: 8 });
     await page.waitForTimeout(250);
+    const waveDuring = await page.locator('.wave__playhead').evaluate((element) => getComputedStyle(element).left);
     const during = Number(await scrub.getAttribute('aria-valuenow'));
     expect(during).toBeGreaterThan(20_000);
+    expect(waveDuring).not.toBe('0px');
 
     await page.mouse.up();
     await page.waitForTimeout(100);
     const after = Number(await scrub.getAttribute('aria-valuenow'));
     expect(Math.abs(after - during)).toBeLessThan(800);
+  });
+
+  test('dragging the waveform moves both playheads', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const wave = await page.locator('.wave').boundingBox();
+    expect(wave).not.toBeNull();
+    if (!wave) return;
+    await page.mouse.move(wave.x + wave.width * 0.1, wave.y + wave.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(wave.x + wave.width * 0.7, wave.y + wave.height / 2, { steps: 10 });
+    await page.waitForTimeout(150);
+    const during = Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuenow'));
+    const playhead = await page.locator('.wave__playhead').evaluate((element) => getComputedStyle(element).left);
+    expect(during).toBeGreaterThan(20_000);
+    expect(playhead).not.toBe('0px');
+
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    await expect(page.getByRole('button', { name: /^Play$/ })).toBeVisible();
   });
 
   test('offers installed and downloadable Google fonts in the style picker', async ({ page }) => {

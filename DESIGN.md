@@ -69,6 +69,11 @@ transcodes as a last resort. JASSUB renders through libass/WASM/WebGL2, so Windo
 Linux see the same typesetting. The player component uses a `SubtitleRenderer` port-like
 interface and falls back to a DOM overlay if JASSUB cannot initialize.
 
+Both scrub surfaces share one seek path in `PlayerStage`: pointer drags preview the time
+in the store, the video is positioned on release, and playback resumes only if it was
+playing. A pending seek is reapplied after metadata and retried once if the decoder lands
+far from the requested frame, so a slow WebView2 seek cannot leave the player frozen.
+
 **Browser adapter as the reference implementation.** The Vite app runs without Tauri,
 using File objects and Blob URLs. That path is what e2e tests drive. Desktop-specific
 behavior is tested in Rust and by mocked invoke tests.
@@ -204,8 +209,9 @@ gutter. Large yellow fills are limited to one primary button per screen and the 
 
 **Type**
 
-- UI: Inter variable, 13–14 px body, tight but generous line height; headings sentence
-  case with a slight negative tracking.
+- UI: Inter variable, rem-based type scale on a 16.5–18 px adaptive root (13.8–15.5 px
+  body), tight but generous line height; headings sentence case with slight negative
+  tracking. Controls keep a 34 px primary hit target.
 - Data: JetBrains Mono variable for timecodes, tags, token counts, hex colors, and IDs.
   Tabular numbers everywhere. No fake small caps or tracked-out eyebrow labels.
 - Scale: 11 / 12 / 13 / 15 / 20 / 28 px. The product title is the only 28 px moment.

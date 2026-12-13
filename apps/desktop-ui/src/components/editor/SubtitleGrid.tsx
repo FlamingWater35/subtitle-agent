@@ -85,7 +85,7 @@ export function SubtitleGrid() {
               : `${filtered.length} of ${document.events.length}`}
           </span>
           {selected.size > 0 ? (
-            <span className="chip chip--soft" style={{ height: 20, fontSize: 9 }}>
+            <span className="chip chip--soft" style={{ height: 20, fontSize: '0.5625rem' }}>
               {selected.size} selected
             </span>
           ) : null}
@@ -148,8 +148,17 @@ export function SubtitleGrid() {
       >
         {filtered.length === 0 ? (
           <div className="grid__empty">
-            <strong>No lines match “{query}”</strong>
-            Clear the filter to see all {document.events.length} cues.
+            {document.events.length === 0 ? (
+              <>
+                <strong>No subtitle lines yet</strong>
+                Add a line, import a subtitle, or load an embedded text track from the export dialog.
+              </>
+            ) : (
+              <>
+                <strong>No lines match “{query}”</strong>
+                Clear the filter to see all {document.events.length} cues.
+              </>
+            )}
           </div>
         ) : (
           <div className="grid__spacer" style={{ height: filtered.length * ROW_HEIGHT }}>

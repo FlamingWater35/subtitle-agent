@@ -115,7 +115,7 @@ export function SourcePanel() {
                   </button>
                 </div>
                 {source.warnings.length > 0 ? (
-                  <div className="form-note form-note--warn" style={{ marginTop: 7, padding: '6px 7px', fontSize: 9 }}>
+                  <div className="form-note form-note--warn" style={{ marginTop: 7, padding: '6px 7px', fontSize: '0.5625rem' }}>
                     <FileSearch />
                     <span>{source.warnings[0]}</span>
                   </div>
@@ -149,7 +149,7 @@ export function SourcePanel() {
             {hits ? (
               <div className="source__hits">
                 {hits.length === 0 ? (
-                  <div className="faint" style={{ fontSize: 10, padding: 4 }}>
+                  <div className="faint" style={{ fontSize: '0.625rem', padding: 4 }}>
                     No chunks matched this query.
                   </div>
                 ) : (

@@ -153,7 +153,7 @@ function LineInspector({ event }: { event: SubtitleEvent }) {
           />
         </div>
         <AssTools event={event} format={document.format} />
-        <div className="line-form__row" style={{ color: 'var(--faint)', fontSize: 9.5 }}>
+        <div className="line-form__row" style={{ color: 'var(--faint)', fontSize: '0.5938rem' }}>
           <span>{stripPreviewText(event.rawText).length} visible chars</span>
           <span>·</span>
           <span>{event.rawText.includes('{') ? 'override tags present' : 'plain text'}</span>
@@ -230,7 +230,7 @@ function LineInspector({ event }: { event: SubtitleEvent }) {
           </button>
         </div>
         {hasTouch ? (
-          <div className="form-note" style={{ padding: '6px 7px', fontSize: 9.5 }}>
+          <div className="form-note" style={{ padding: '6px 7px', fontSize: '0.5938rem' }}>
             <Sparkles />
             <span>
               Agent touched this line.{' '}

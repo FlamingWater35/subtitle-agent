@@ -536,7 +536,7 @@ export function ExportModal() {
                 onChange={(event) => setBaseName(event.target.value)}
                 spellCheck={false}
               />
-              <span className="faint" style={{ fontSize: 9 }}>
+              <span className="faint" style={{ fontSize: '0.5625rem' }}>
                 will export as {fileName}
               </span>
             </div>
@@ -592,7 +592,7 @@ export function ExportModal() {
               <span className="pill">
                 <Layers size={12} /> Soft subtitles · MKV
               </span>
-              <span className="faint" style={{ fontSize: 9 }}>
+              <span className="faint" style={{ fontSize: '0.5625rem' }}>
                 Video and audio are stream-copied. Styling and fonts stay editable in players.
               </span>
             </div>
@@ -621,7 +621,7 @@ export function ExportModal() {
                     onChange={(event) => setBaseName(event.target.value)}
                     spellCheck={false}
                   />
-                  <span className="faint" style={{ fontSize: 9 }}>
+                  <span className="faint" style={{ fontSize: '0.5625rem' }}>
                     will export as {videoFileName}
                   </span>
                 </div>
@@ -689,7 +689,7 @@ export function ExportModal() {
                         {loadingTrack ? 'Loading…' : 'Load for editing'}
                       </button>
                     </div>
-                    <span className="faint" style={{ fontSize: 9 }}>
+                    <span className="faint" style={{ fontSize: '0.5625rem' }}>
                       Loading replaces the document and keeps a checkpoint. The selected track is
                       also the export replacement target.
                     </span>
@@ -785,7 +785,7 @@ export function ExportModal() {
                           </span>
                         ))}
                       </div>
-                      <span className="faint" style={{ fontSize: 9 }}>
+                      <span className="faint" style={{ fontSize: '0.5625rem' }}>
                         Fonts used by styles and inline \fn tags. Attachments are written into the
                         exported MKV.
                       </span>

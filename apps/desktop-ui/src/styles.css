@@ -36,6 +36,11 @@
   text-rendering: optimizeLegibility;
 }
 
+html {
+  /* Slightly larger than the 16px baseline; still scales with the viewport. */
+  font-size: clamp(16.5px, 1.18vw, 18px);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -50,7 +55,7 @@ body,
 body {
   background: var(--ink);
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -111,7 +116,7 @@ button:disabled {
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -153,7 +158,7 @@ button:disabled {
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 540;
   letter-spacing: -0.005em;
   white-space: nowrap;
@@ -224,7 +229,7 @@ button:disabled {
 .btn--sm {
   height: 26px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .icon-btn {
@@ -268,7 +273,7 @@ button:disabled {
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   white-space: nowrap;
 }
 
@@ -302,7 +307,7 @@ button.chip:hover:not(:disabled) {
   padding: 0 7px;
   border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -370,7 +375,7 @@ button.chip:hover:not(:disabled) {
   gap: 16px;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
 }
@@ -384,7 +389,7 @@ button.chip:hover:not(:disabled) {
   display: grid;
   place-items: center;
   font-family: var(--font-mono);
-  font-size: 17px;
+  font-size: 1.0625rem;
   animation: breathe 1.8s ease-in-out infinite;
 }
 
@@ -431,12 +436,12 @@ button.chip:hover:not(:disabled) {
   place-items: center;
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 12px;
+  font-size: 0.75rem;
   letter-spacing: -0.06em;
 }
 
 .brand__name {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 650;
   letter-spacing: -0.015em;
 }
@@ -455,7 +460,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .project-head__title {
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 580;
   white-space: nowrap;
   overflow: hidden;
@@ -465,7 +470,7 @@ button.chip:hover:not(:disabled) {
 
 .project-head__file {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -482,7 +487,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   letter-spacing: 0.03em;
   color: var(--faint);
   white-space: nowrap;
@@ -509,7 +514,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 6px;
   background: var(--elevated);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   white-space: nowrap;
   margin-right: 4px;
 }
@@ -603,7 +608,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .recent__title {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 580;
   white-space: nowrap;
   overflow: hidden;
@@ -615,7 +620,7 @@ button.chip:hover:not(:disabled) {
   gap: 7px;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
 }
 
 .rail-footer {
@@ -625,7 +630,7 @@ button.chip:hover:not(:disabled) {
   display: grid;
   gap: 9px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .rail-footer__row {
@@ -675,7 +680,7 @@ button.chip:hover:not(:disabled) {
 .launcher__lede {
   margin: 17px 0 0;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.8438rem;
   line-height: 1.65;
   max-width: 590px;
 }
@@ -736,7 +741,7 @@ button.chip:hover:not(:disabled) {
 
 .dropzone__title {
   display: block;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 610;
   letter-spacing: -0.02em;
 }
@@ -744,7 +749,7 @@ button.chip:hover:not(:disabled) {
 .dropzone__sub {
   display: block;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   margin-top: 5px;
 }
 
@@ -796,14 +801,14 @@ button.chip:hover:not(:disabled) {
 
 .attach__title {
   display: block;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 560;
   color: var(--text);
 }
 
 .attach__hint {
   display: block;
-  font-size: 10px;
+  font-size: 0.625rem;
   margin-top: 1px;
 }
 
@@ -823,7 +828,7 @@ button.chip:hover:not(:disabled) {
   background: none;
   padding: 4px 0;
   color: var(--cue);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 560;
 }
 
@@ -837,7 +842,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 0.625rem;
   margin-left: auto;
 }
 
@@ -846,7 +851,7 @@ button.chip:hover:not(:disabled) {
   right: 30px;
   bottom: 22px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   letter-spacing: 0.12em;
   color: #343b49;
   text-transform: uppercase;
@@ -904,7 +909,7 @@ button.chip:hover:not(:disabled) {
 
 .quickbar__label {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   letter-spacing: 0.13em;
   text-transform: uppercase;
   color: #4d5566;
@@ -917,7 +922,7 @@ button.chip:hover:not(:disabled) {
   border-color: transparent;
   color: #a2aaba;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
 }
 
@@ -1199,7 +1204,7 @@ button.chip:hover:not(:disabled) {
 
 .stage__meta-tag {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   letter-spacing: 0.13em;
   text-transform: uppercase;
   color: rgba(233, 240, 248, 0.7);
@@ -1231,7 +1236,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 4px;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   letter-spacing: 0.08em;
   color: rgba(233, 240, 248, 0.64);
   background: rgba(7, 10, 14, 0.56);
@@ -1253,7 +1258,7 @@ button.chip:hover:not(:disabled) {
   z-index: 6;
   pointer-events: none;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.1em;
   color: rgba(180, 194, 210, 0.42);
   text-transform: uppercase;
@@ -1398,7 +1403,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 3px;
   background: rgba(11, 13, 16, 0.92);
   color: var(--cue);
-  font-size: 9px;
+  font-size: 0.5625rem;
   line-height: 14px;
   pointer-events: none;
 }
@@ -1465,7 +1470,7 @@ button.chip:hover:not(:disabled) {
 
 .transport__time {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.02em;
   color: #e8edf4;
   margin-left: 6px;
@@ -1486,7 +1491,7 @@ button.chip:hover:not(:disabled) {
   background: rgba(18, 23, 30, 0.8);
   border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   padding: 0 4px;
   color: #c5ceda;
 }
@@ -1548,7 +1553,7 @@ button.chip:hover:not(:disabled) {
 
 .timeline__title {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.14em;
   color: #5e6778;
   text-transform: uppercase;
@@ -1557,7 +1562,7 @@ button.chip:hover:not(:disabled) {
 .timeline__hint {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #454d5c;
 }
 
@@ -1620,7 +1625,7 @@ button.chip:hover:not(:disabled) {
   right: 6px;
   top: 3px;
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 0.4688rem;
   letter-spacing: 0.1em;
   color: #454e5d;
 }
@@ -1652,14 +1657,14 @@ button.chip:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .editor-toolbar__count {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   color: var(--faint);
   font-weight: 450;
 }
@@ -1686,7 +1691,7 @@ button.chip:hover:not(:disabled) {
   border: 1px solid var(--hairline);
   border-radius: 5px;
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
 }
 
 .editor-search input::placeholder {
@@ -1717,7 +1722,7 @@ button.chip:hover:not(:disabled) {
   background: #101319;
   color: #656e80;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.11em;
   text-transform: uppercase;
   user-select: none;
@@ -1729,7 +1734,7 @@ button.chip:hover:not(:disabled) {
 
 .grid__header span:nth-child(5),
 .grid__header span:nth-child(6) {
-  font-size: 8px;
+  font-size: 0.5rem;
 }
 
 .grid__scroll {
@@ -1752,7 +1757,7 @@ button.chip:hover:not(:disabled) {
   padding: 0 8px;
   border-bottom: 1px solid #1a1e26;
   color: #c5ccd8;
-  font-size: 11px;
+  font-size: 0.6875rem;
   cursor: default;
   position: absolute;
   left: 0;
@@ -1799,13 +1804,13 @@ button.chip:hover:not(:disabled) {
 
 .grid__index {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   color: #596274;
 }
 
 .grid__time {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   color: #97a1b2;
   letter-spacing: -0.02em;
 }
@@ -1816,7 +1821,7 @@ button.chip:hover:not(:disabled) {
 
 .grid__dur {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   color: #5d6678;
 }
 
@@ -1834,7 +1839,7 @@ button.chip:hover:not(:disabled) {
   padding: 0 5px;
   border-radius: 3px;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   letter-spacing: 0.02em;
   color: #b9c1ce;
   background: #232833;
@@ -1868,7 +1873,7 @@ button.chip:hover:not(:disabled) {
 
 .grid__text-tag {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   color: #7c8798;
 }
 
@@ -1876,7 +1881,7 @@ button.chip:hover:not(:disabled) {
   padding: 32px;
   text-align: center;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .grid__empty strong {
@@ -1891,7 +1896,7 @@ button.chip:hover:not(:disabled) {
   text-align: center;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
 }
 
 /* ------------------------------------------------------------- inspector */
@@ -1923,7 +1928,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 4px;
   background: transparent;
   color: #778193;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   padding: 0 8px;
 }
 
@@ -1939,7 +1944,7 @@ button.chip:hover:not(:disabled) {
 .inspector__meta {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   color: #566072;
 }
 
@@ -1976,7 +1981,7 @@ button.chip:hover:not(:disabled) {
 .field > label,
 .field-label {
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 0.4688rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #5a6375;
@@ -1989,7 +1994,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 5px;
   background: #0f1217;
   color: var(--text);
-  font-size: 11px;
+  font-size: 0.6875rem;
   width: 100%;
   min-width: 0;
 }
@@ -2006,7 +2011,7 @@ button.chip:hover:not(:disabled) {
 
 .input--mono {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .textarea {
@@ -2018,13 +2023,13 @@ button.chip:hover:not(:disabled) {
   border-radius: 5px;
   background: #0f1217;
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.5;
 }
 
 .textarea--mono {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
 }
 
 .textarea:focus {
@@ -2060,7 +2065,7 @@ button.chip:hover:not(:disabled) {
   background: #1c212a;
   color: #8b94a5;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   padding: 0;
 }
 
@@ -2094,7 +2099,7 @@ button.chip:hover:not(:disabled) {
   padding: 20px;
   text-align: center;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .inspector__empty strong {
@@ -2119,7 +2124,7 @@ button.chip:hover:not(:disabled) {
 
 .font-picker > label {
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 0.4688rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #5a6375;
@@ -2196,7 +2201,7 @@ button.chip:hover:not(:disabled) {
 
 .font-picker__option-main strong {
   overflow: hidden;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 520;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2205,7 +2210,7 @@ button.chip:hover:not(:disabled) {
 .font-picker__option-main small {
   color: #687286;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
 }
 
 .font-picker__empty {
@@ -2214,14 +2219,14 @@ button.chip:hover:not(:disabled) {
   gap: 6px;
   padding: 12px 9px;
   color: #6d778a;
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .font-picker__footer {
   padding: 7px 9px;
   color: #5f697a;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.04em;
 }
 
@@ -2230,7 +2235,7 @@ button.chip:hover:not(:disabled) {
   align-items: flex-start;
   gap: 5px;
   color: var(--warn);
-  font-size: 9px;
+  font-size: 0.5625rem;
   line-height: 1.35;
 }
 
@@ -2256,7 +2261,7 @@ button.chip:hover:not(:disabled) {
 
 .color-input .input {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
 }
 
 .switch {
@@ -2264,7 +2269,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   user-select: none;
 }
 
@@ -2324,7 +2329,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 0.5625rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -2338,7 +2343,7 @@ button.chip:hover:not(:disabled) {
 
 .ass-tools__value {
   color: var(--text);
-  font-size: 9.5px;
+  font-size: 0.5938rem;
 }
 
 .ass-tools__section {
@@ -2366,20 +2371,20 @@ button.chip:hover:not(:disabled) {
 .karaoke-cell__text {
   min-width: 16px;
   color: var(--text);
-  font-size: 11px;
+  font-size: 0.6875rem;
   text-align: center;
 }
 
 .karaoke-cell .input {
   height: 22px;
   padding: 1px 4px;
-  font-size: 9.5px;
+  font-size: 0.5938rem;
 }
 
 .karaoke-cell__unit {
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
 }
 
 .drawing-preview {
@@ -2420,7 +2425,7 @@ button.chip:hover:not(:disabled) {
   padding: 0 8px;
   border-bottom: 1px solid var(--hairline);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: #626c7d;
@@ -2429,7 +2434,7 @@ button.chip:hover:not(:disabled) {
 .diff__body {
   padding: 8px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   line-height: 1.55;
   white-space: pre-wrap;
   max-height: 102px;
@@ -2452,7 +2457,7 @@ button.chip:hover:not(:disabled) {
   padding: 16px;
   text-align: center;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 /* ------------------------------------------------------------------ dock */
@@ -2482,7 +2487,7 @@ button.chip:hover:not(:disabled) {
   border: 0;
   background: transparent;
   color: #727c8e;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 540;
   padding: 0 11px;
   display: inline-flex;
@@ -2509,7 +2514,7 @@ button.chip:hover:not(:disabled) {
 
 .dock__tab-badge {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #697385;
   background: #232833;
   border-radius: 3px;
@@ -2547,7 +2552,7 @@ button.chip:hover:not(:disabled) {
   gap: 8px;
   color: #4d5566;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   margin-bottom: 2px;
@@ -2570,7 +2575,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: #5f697a;
@@ -2593,7 +2598,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 8px 8px 8px 3px;
   padding: 8px 10px;
   color: #dde2ea;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.55;
   align-self: flex-start;
   max-width: 94%;
@@ -2601,7 +2606,7 @@ button.chip:hover:not(:disabled) {
 
 .msg--assistant .msg__text {
   color: #b7c0cf;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.62;
   white-space: pre-wrap;
 }
@@ -2613,7 +2618,7 @@ button.chip:hover:not(:disabled) {
 
 .msg__text code {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   background: #1b2028;
   border: 1px solid #2a303b;
   border-radius: 3px;
@@ -2626,7 +2631,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 7px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #505969;
 }
 
@@ -2662,14 +2667,14 @@ button.chip:hover:not(:disabled) {
 }
 
 .tool__name {
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   font-weight: 560;
   color: #cbd2de;
 }
 
 .tool__args {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   color: #5f697b;
   white-space: nowrap;
   overflow: hidden;
@@ -2682,7 +2687,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 4px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: #6c7688;
@@ -2696,7 +2701,7 @@ button.chip:hover:not(:disabled) {
 
 .tool__body {
   padding: 7px 9px 8px;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   line-height: 1.55;
   color: #929cac;
 }
@@ -2725,7 +2730,7 @@ button.chip:hover:not(:disabled) {
   left: 3px;
   bottom: 2px;
   font-family: var(--font-mono);
-  font-size: 6px;
+  font-size: 0.375rem;
   color: rgba(250, 204, 21, 0.7);
 }
 
@@ -2742,7 +2747,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 8px;
   padding: 12px;
   color: #7e8899;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   line-height: 1.55;
 }
 
@@ -2779,7 +2784,7 @@ button.chip:hover:not(:disabled) {
   border: 0;
   background: transparent;
   padding: 9px 10px 2px;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.5;
   color: var(--text);
 }
@@ -2801,7 +2806,7 @@ button.chip:hover:not(:disabled) {
 
 .composer__hint {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #4e5666;
   margin-left: 2px;
 }
@@ -2871,7 +2876,7 @@ button.chip:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: 0.625rem;
   font-weight: 560;
   color: #c2cad6;
 }
@@ -2884,7 +2889,7 @@ button.chip:hover:not(:disabled) {
 
 .template__desc {
   margin-top: 2px;
-  font-size: 8.8px;
+  font-size: 0.55rem;
   line-height: 1.35;
   color: #687284;
   display: -webkit-box;
@@ -2911,7 +2916,7 @@ button.chip:hover:not(:disabled) {
   border: 0;
   background: transparent;
   color: #8d97a8;
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   padding: 0;
   min-width: 0;
 }
@@ -2944,7 +2949,7 @@ button.chip:hover:not(:disabled) {
 .dock__footer-meta {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #4c5565;
   white-space: nowrap;
 }
@@ -2965,14 +2970,14 @@ button.chip:hover:not(:disabled) {
 
 .panel-head__row h2 {
   margin: 0;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .panel-head__count {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #5b6576;
 }
 
@@ -2985,7 +2990,7 @@ button.chip:hover:not(:disabled) {
 .panel-head p {
   margin: 6px 0 0;
   color: #697385;
-  font-size: 10px;
+  font-size: 0.625rem;
   line-height: 1.5;
 }
 
@@ -3010,7 +3015,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 5px;
   background: #0e1116;
   padding: 0 8px 0 26px;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
 }
 
 .search input::placeholder {
@@ -3041,18 +3046,18 @@ button.chip:hover:not(:disabled) {
 }
 
 .gloss__source {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 580;
   color: #e0e5ed;
 }
 
 .gloss__arrow {
   color: #596273;
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .gloss__target {
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   color: #9fa9ba;
   min-width: 0;
   overflow: hidden;
@@ -3093,7 +3098,7 @@ button.chip:hover:not(:disabled) {
 
 .gloss__cat {
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 0.4688rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: #7f899a;
@@ -3104,13 +3109,13 @@ button.chip:hover:not(:disabled) {
 
 .gloss__alias {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #5e6879;
 }
 
 .gloss__notes {
   margin-top: 5px;
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   line-height: 1.4;
   color: #6e7889;
 }
@@ -3173,7 +3178,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .source__name {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 560;
   white-space: nowrap;
   overflow: hidden;
@@ -3182,7 +3187,7 @@ button.chip:hover:not(:disabled) {
 
 .source__meta {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #606a7b;
   margin-top: 2px;
 }
@@ -3212,12 +3217,12 @@ button.chip:hover:not(:disabled) {
 
 .hit__title {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #7a8497;
 }
 
 .hit__text {
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   color: #8c96a7;
   line-height: 1.4;
   display: -webkit-box;
@@ -3232,7 +3237,7 @@ button.chip:hover:not(:disabled) {
   padding: 20px 16px;
   text-align: center;
   color: #697385;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   line-height: 1.55;
 }
 
@@ -3256,7 +3261,7 @@ button.chip:hover:not(:disabled) {
   display: block;
   color: #b0b9c7;
   font-weight: 570;
-  font-size: 11px;
+  font-size: 0.6875rem;
   margin-bottom: 3px;
 }
 
@@ -3321,7 +3326,7 @@ button.chip:hover:not(:disabled) {
 
 .modal__head h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 610;
   letter-spacing: -0.02em;
 }
@@ -3329,7 +3334,7 @@ button.chip:hover:not(:disabled) {
 .modal__head p {
   margin: 4px 0 0;
   color: #788295;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
 }
 
 .modal__close {
@@ -3355,7 +3360,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .modal__foot-note {
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   color: #626c7d;
   display: inline-flex;
   align-items: center;
@@ -3379,7 +3384,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 7px;
   margin-bottom: 9px;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   font-weight: 600;
 }
 
@@ -3392,7 +3397,7 @@ button.chip:hover:not(:disabled) {
 .form-section__hint {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #586274;
   font-weight: 400;
 }
@@ -3413,7 +3418,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 6px;
   padding: 8px 9px;
   color: #8691a3;
-  font-size: 10px;
+  font-size: 0.625rem;
   line-height: 1.5;
   display: flex;
   gap: 7px;
@@ -3461,13 +3466,13 @@ button.chip:hover:not(:disabled) {
 }
 
 .preset__name {
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   font-weight: 570;
   color: #d6dce6;
 }
 
 .preset__hint {
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   color: #667082;
   margin-top: 2px;
   line-height: 1.3;
@@ -3481,7 +3486,7 @@ button.chip:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
+  font-size: 0.625rem;
   color: #8691a3;
   margin-top: 8px;
 }
@@ -3519,7 +3524,7 @@ button.chip:hover:not(:disabled) {
   padding: 0 8px;
   border-bottom: 1px solid #232935;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   letter-spacing: 0.08em;
   color: #626c7d;
   text-transform: uppercase;
@@ -3531,7 +3536,7 @@ button.chip:hover:not(:disabled) {
   overflow: auto;
   flex: 1 1 auto;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.5625rem;
   line-height: 1.6;
   color: #a7b1c0;
   white-space: pre;
@@ -3610,7 +3615,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .track-row__label {
-  font-size: 10px;
+  font-size: 0.625rem;
   color: #d3dae5;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3619,7 +3624,7 @@ button.chip:hover:not(:disabled) {
 
 .track-row__meta {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #657084;
 }
 
@@ -3638,7 +3643,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 999px;
   padding: 3px 7px;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   color: #7c8799;
 }
 
@@ -3686,7 +3691,7 @@ button.chip:hover:not(:disabled) {
   border-radius: 4px;
   background: transparent;
   color: #798395;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
 }
 
 .segmented button:hover {
@@ -3714,13 +3719,13 @@ button.chip:hover:not(:disabled) {
 
 .stat__value {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: #dfe5ee;
 }
 
 .stat__label {
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 0.4688rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #5d6778;
@@ -3758,14 +3763,14 @@ button.chip:hover:not(:disabled) {
 }
 
 .checkpoint__title {
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   color: #c9d1dd;
   font-weight: 550;
 }
 
 .checkpoint__meta {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 0.5rem;
   color: #5e6879;
   margin-top: 2px;
 }
@@ -3830,13 +3835,13 @@ button.chip:hover:not(:disabled) {
 }
 
 .toast__title {
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   font-weight: 570;
   color: #e2e7ee;
 }
 
 .toast__message {
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   line-height: 1.45;
   color: #8a95a6;
   margin-top: 2px;
@@ -3846,7 +3851,7 @@ button.chip:hover:not(:disabled) {
   border: 0;
   background: transparent;
   color: var(--cue);
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   padding: 0;
   margin-top: 4px;
 }
@@ -3929,5 +3934,122 @@ button.chip:hover:not(:disabled) {
   *::after {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---------------------------------------------------------------- comfort scale
+   The type scale is rem-based and follows the viewport; these keep controls and
+   hit targets in step without changing the responsive grid structure. */
+
+.btn {
+  height: 34px;
+  padding: 0 13px;
+}
+
+.btn--sm {
+  height: 28px;
+  padding: 0 9px;
+}
+
+.icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.chip,
+.health {
+  height: 28px;
+}
+
+.input {
+  height: 29px;
+}
+
+.transport__btn {
+  width: 29px;
+  height: 29px;
+}
+
+.transport__play {
+  width: 32px;
+  height: 32px;
+}
+
+.scrub {
+  height: 22px;
+  margin-top: 8px;
+}
+
+.scrub__rail {
+  top: 8px;
+  height: 5px;
+}
+
+.scrub__knob {
+  top: 4px;
+  width: 11px;
+  height: 13px;
+}
+
+.wave {
+  height: 46px;
+}
+
+.btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.transport__btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.transport__play svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Keep every quick action reachable and the stage uncluttered at narrow desktop
+   widths. The toolbar wraps to a second row instead of hiding actions. */
+.quickbar .btn,
+.quickbar .chip,
+.quickbar__group,
+.quickbar__label {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1180px) {
+  .stage-column {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .quickbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 58px;
+    padding: 7px 12px;
+    row-gap: 5px;
+  }
+
+  .quickbar__spacer {
+    display: none;
+  }
+
+  .quickbar__changes {
+    margin-left: auto;
+  }
+
+  .stage__meta-tag:not(.stage__meta-tag--cue) {
+    display: none;
+  }
+
+  .stage__topright .stage__badge:nth-child(2) {
+    display: none;
   }
 }

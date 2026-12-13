@@ -159,7 +159,7 @@ export function LauncherScreen() {
         </div>
         <div className="recent-list">
           {visibleRecent.length === 0 ? (
-            <div className="faint" style={{ fontSize: 10.5, padding: '4px 2px' }}>
+            <div className="faint" style={{ fontSize: '0.6563rem', padding: '4px 2px' }}>
               No sessions yet.
             </div>
           ) : (

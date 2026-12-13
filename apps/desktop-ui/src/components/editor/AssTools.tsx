@@ -56,7 +56,7 @@ export function AssTools({ event, format }: { event: SubtitleEvent; format: 'srt
           </>
         ) : (
           <>
-            <span className="faint" style={{ fontSize: 9.5 }}>
+            <span className="faint" style={{ fontSize: '0.5938rem' }}>
               Flowing text
             </span>
             <button
@@ -77,7 +77,7 @@ export function AssTools({ event, format }: { event: SubtitleEvent; format: 'srt
             </button>
           </>
         )}
-        <span className="faint" style={{ marginLeft: 'auto', fontSize: 9 }}>
+        <span className="faint" style={{ marginLeft: 'auto', fontSize: '0.5625rem' }}>
           Drag the yellow handle on the video.
         </span>
       </div>
@@ -130,7 +130,7 @@ export function AssTools({ event, format }: { event: SubtitleEvent; format: 'srt
               ))}
             </div>
           ) : (
-            <div className="faint" style={{ fontSize: 9.5 }}>
+            <div className="faint" style={{ fontSize: '0.5938rem' }}>
               Build a syllable track from the visible text, then nudge each card. libass renders
               the same tags in the preview.
             </div>
@@ -170,7 +170,7 @@ export function AssTools({ event, format }: { event: SubtitleEvent; format: 'srt
           >
             <path d={drawingToSvgPath(drawing)} fill="rgba(250,204,21,.2)" stroke="var(--cue)" strokeWidth={3} />
           </svg>
-          <div className="faint" style={{ fontSize: 9.5 }}>
+          <div className="faint" style={{ fontSize: '0.5938rem' }}>
             Edit the path in Text / override tags. The preview uses PlayRes coordinates; scaling
             rewrites only the drawing payload.
           </div>

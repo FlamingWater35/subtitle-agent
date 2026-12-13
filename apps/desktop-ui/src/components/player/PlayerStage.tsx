@@ -59,6 +59,8 @@ export function PlayerStage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const seekTargetRef = useRef<number | null>(null);
   const seekTimerRef = useRef<number | null>(null);
+  const seekRetryRef = useRef(0);
+  const previewingRef = useRef(false);
   const resumeAfterScrubRef = useRef(false);
   const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
   const [dragMs, setDragMs] = useState<number | null>(null);
@@ -70,36 +72,73 @@ export function PlayerStage() {
 
   const clearSeekTarget = () => {
     seekTargetRef.current = null;
+    seekRetryRef.current = 0;
+    previewingRef.current = false;
     if (seekTimerRef.current !== null) {
       window.clearTimeout(seekTimerRef.current);
       seekTimerRef.current = null;
     }
   };
 
-  const settleSeek = () => {
-    clearSeekTarget();
-    const video = videoRef.current;
-    if (video && usePlaybackStore.getState().playing) {
-      void video.play().catch(() => usePlaybackStore.getState().pause());
+  const applyVideoSeek = (video: HTMLVideoElement, ms: number) => {
+    if (video.readyState < 1) return false;
+    try {
+      video.currentTime = ms / 1000;
+      return true;
+    } catch {
+      return false;
     }
+  };
+
+  const resumeVideo = (video: HTMLVideoElement) => {
+    void video.play().catch((error: unknown) => {
+      // An AbortError means another seek replaced this play request; the seeked
+      // handler retries. Any other rejection should flip the UI back to paused.
+      if (!(error instanceof DOMException) || error.name !== 'AbortError') {
+        usePlaybackStore.getState().pause();
+      }
+    });
+  };
+
+  const settleSeek = () => {
+    if (previewingRef.current) return;
+    const video = videoRef.current;
+    const target = seekTargetRef.current;
+    if (video && target !== null && Math.abs(video.currentTime * 1000 - target) > 180) {
+      if (seekRetryRef.current < 2 && applyVideoSeek(video, target)) {
+        seekRetryRef.current += 1;
+        if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+        seekTimerRef.current = window.setTimeout(settleSeek, 1500);
+        return;
+      }
+    }
+    clearSeekTarget();
+    if (video && usePlaybackStore.getState().playing) {
+      resumeVideo(video);
+    }
+  };
+
+  const previewSeek = (ms: number) => {
+    const next = Math.max(0, Math.min(durationMs, Math.round(ms)));
+    previewingRef.current = true;
+    seekTargetRef.current = next;
+    seek(next);
   };
 
   const seekTo = (ms: number, resume: boolean) => {
     const next = Math.max(0, Math.min(durationMs, Math.round(ms)));
+    previewingRef.current = false;
     seekTargetRef.current = next;
+    seekRetryRef.current = 0;
     seek(next);
     const video = videoRef.current;
     if (!video || synthetic) {
       seekTargetRef.current = null;
       return;
     }
-    try {
-      video.currentTime = next / 1000;
-    } catch {
-      // The next metadata/frame event retries; keep the store value.
-    }
+    applyVideoSeek(video, next);
     if (resume) {
-      void video.play().catch(() => usePlaybackStore.getState().pause());
+      resumeVideo(video);
     }
     if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
     seekTimerRef.current = window.setTimeout(settleSeek, 1500);
@@ -139,12 +178,12 @@ export function PlayerStage() {
       last = now;
       const state = usePlaybackStore.getState();
       if (synthetic) {
-        if (state.playing) state.tick(delta);
+        if (state.playing && !previewingRef.current && seekTargetRef.current === null) state.tick(delta);
       } else {
         const video = videoRef.current;
         if (video) {
-          if (state.playing && video.paused) {
-            void video.play().catch(() => state.pause());
+          if (state.playing && video.paused && !video.seeking) {
+            resumeVideo(video);
           } else if (!state.playing && !video.paused) {
             video.pause();
           }
@@ -172,11 +211,8 @@ export function PlayerStage() {
     const target = currentMs / 1000;
     if (Number.isFinite(target) && Math.abs(video.currentTime - target) > 0.22) {
       seekTargetRef.current = currentMs;
-      try {
-        video.currentTime = target;
-      } catch {
-        // Some formats reject a seek before metadata; the next frame retries.
-      }
+      seekRetryRef.current = 0;
+      applyVideoSeek(video, currentMs);
       if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
       seekTimerRef.current = window.setTimeout(settleSeek, 1500);
     }
@@ -220,18 +256,21 @@ export function PlayerStage() {
             onSeeked={() => {
               settleSeek();
             }}
+            onLoadedData={() => {
+              const pending = seekTargetRef.current;
+              if (pending !== null && !previewingRef.current) {
+                const video = videoRef.current;
+                if (video) applyVideoSeek(video, pending);
+              }
+            }}
             onLoadedMetadata={(event) => {
               const duration = event.currentTarget.duration;
               if (Number.isFinite(duration) && duration > 0) {
                 usePlaybackStore.getState().setDuration(duration * 1000);
               }
-              const pending = usePlaybackStore.getState().currentMs;
+              const pending = seekTargetRef.current ?? usePlaybackStore.getState().currentMs;
               if (pending > 0 && Number.isFinite(pending)) {
-                try {
-                  event.currentTarget.currentTime = pending / 1000;
-                } catch {
-                  // Keep the store position; the next seek effect retries.
-                }
+                applyVideoSeek(event.currentTarget, pending);
               }
               setVideoReady(true);
             }}
@@ -358,6 +397,7 @@ export function PlayerStage() {
               const next = timeFromPointer(event.clientX, event.currentTarget);
               dragMsRef.current = next;
               setDragMs(next);
+              if (next !== null) previewSeek(next);
             }}
             onPointerMove={(event) => {
               if (!draggingRef.current) return;
@@ -365,16 +405,29 @@ export function PlayerStage() {
               if (next === null) return;
               dragMsRef.current = next;
               setDragMs(next);
+              previewSeek(next);
             }}
             onPointerUp={(event) => {
               const next = dragMsRef.current;
               draggingRef.current = false;
               dragMsRef.current = null;
               setDragMs(null);
-              event.currentTarget.releasePointerCapture(event.pointerId);
+              try {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              } catch {
+                // Capture can already be gone when the pointer leaves the window.
+              }
               if (next !== null) seekTo(next, resumeAfterScrubRef.current);
             }}
             onPointerCancel={() => {
+              const next = dragMsRef.current;
+              draggingRef.current = false;
+              dragMsRef.current = null;
+              setDragMs(null);
+              if (next !== null) seekTo(next, resumeAfterScrubRef.current);
+            }}
+            onLostPointerCapture={() => {
+              if (!draggingRef.current) return;
               const next = dragMsRef.current;
               draggingRef.current = false;
               dragMsRef.current = null;
@@ -391,7 +444,7 @@ export function PlayerStage() {
             </div>
             <div className="scrub__knob" style={{ left: `${progress}%` }} />
           </div>
-          <div className="transport__time" style={{ fontSize: 8, marginLeft: 0, color: '#566072' }}>
+          <div className="transport__time" style={{ fontSize: '0.5rem', marginLeft: 0, color: '#566072' }}>
             {ticks.map((tick) => (
               <span
                 key={tick}
@@ -407,7 +460,7 @@ export function PlayerStage() {
           </div>
         </div>
       </div>
-      <Timeline />
+      <Timeline onPreviewSeek={previewSeek} onSeek={seekTo} />
       <div className="save-state" style={{ padding: '5px 11px', borderTop: '1px solid var(--hairline)', background: '#101319' }}>
         <span className="dot" style={{ color: synthetic ? 'var(--cue)' : 'var(--good)' }} />
         {synthetic ? 'Synthetic demo stage' : fileName || 'Local media'} · {formatDurationLong(durationMs)} ·{' '}

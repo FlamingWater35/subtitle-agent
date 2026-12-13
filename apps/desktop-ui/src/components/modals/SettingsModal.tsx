@@ -498,7 +498,7 @@ export function SettingsModal() {
             {maxSteps}
           </span>
         </div>
-        <div className="faint" style={{ fontSize: 9.5, marginTop: 4 }}>
+        <div className="faint" style={{ fontSize: '0.5938rem', marginTop: 4 }}>
           Destructive batches always pause for approval. Undo and checkpoints remain available.
         </div>
       </section>
@@ -565,7 +565,7 @@ export function SettingsModal() {
               <span>{engineError}</span>
             </div>
           ) : null}
-          <div className="faint" style={{ fontSize: 9.5, marginTop: 4 }}>
+          <div className="faint" style={{ fontSize: '0.5938rem', marginTop: 4 }}>
             The bundled FFmpeg is immutable. Updates install into the app data directory and
             are used by probing, frames, rendered checks, and remuxing immediately.
           </div>
