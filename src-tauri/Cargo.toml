@@ -1,6 +1,6 @@
 [package]
 name = "subtitle-agent"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local-first subtitle studio host"
 authors = ["Subtitle Agent"]
 edition = "2021"

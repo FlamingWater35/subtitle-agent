@@ -1,7 +1,7 @@
 {
   "name": "subtitle-agent",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Local-first, AI-assisted subtitle studio for SRT and ASS workflows",
   "license": "MIT",
@@ -30,6 +30,8 @@
     "tauri:dev": "tauri dev",
     "dev:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-windows.ps1",
     "tauri:build": "tauri build",
+    "package:portable": "node scripts/build-portable.mjs",
+    "changelog": "node scripts/changelog.mjs",
     "e2e": "playwright test"
   },
   "devDependencies": {

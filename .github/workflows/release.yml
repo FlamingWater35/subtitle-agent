@@ -1,0 +1,156 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without the v prefix'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the checked-in version matches the release
+        shell: bash
+        run: |
+          node -e "const fs=require('fs'); const p=require('./package.json'); const t=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const c=fs.readFileSync('src-tauri/Cargo.toml','utf8'); if (p.version !== process.env.VERSION || t.version !== process.env.VERSION || !c.includes('version = \"'+process.env.VERSION+'\"')) { console.error('Release '+process.env.VERSION+' does not match package/tauri/Cargo versions'); process.exit(1); }"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Generate changelog and release notes
+        run: node scripts/changelog.mjs --version="${{ steps.version.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: |
+            release-notes.md
+            CHANGELOG.md
+          if-no-files-found: error
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows
+          - os: ubuntu-22.04
+            artifact: linux
+          - os: macos-14
+            artifact: macos-arm64
+          - os: macos-15-intel
+            artifact: macos-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
+
+      - run: npm ci
+
+      - name: Verify FFmpeg source archives
+        run: npm run ffmpeg:sources
+
+      - name: Fetch bundled FFmpeg sidecars
+        run: npm run ffmpeg:ensure
+
+      - run: npm run check
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build desktop bundles
+        run: npm run tauri:build
+
+      - name: Build portable directory and archive
+        run: npm run package:portable -- --version="$VERSION" --label="${{ matrix.artifact }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subtitle-agent-${{ matrix.artifact }}
+          path: |
+            src-tauri/target/release/bundle/**
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List release assets
+        run: find artifacts -maxdepth 3 -type f -printf '%p\n' | sort
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Subtitle Agent ${{ env.VERSION }}
+          body_path: artifacts/release-notes.md
+          make_latest: true
+          fail_on_unmatched_files: false
+          files: |
+            artifacts/**/*.msi
+            artifacts/**/*.exe
+            artifacts/**/*.AppImage
+            artifacts/**/*.deb
+            artifacts/**/*.rpm
+            artifacts/**/*.dmg
+            artifacts/**/*.zip
+            artifacts/CHANGELOG.md

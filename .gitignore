@@ -18,6 +18,8 @@ src-tauri/gen/
 playwright-report/
 test-results/
 e2e/artifacts/
+release-notes.md
+ffmpeg-manifest*.json
 apps/desktop-ui/public/demo/*.mp4
 apps/desktop-ui/public/demo/*.mkv
 apps/desktop-ui/public/demo/*.webm
