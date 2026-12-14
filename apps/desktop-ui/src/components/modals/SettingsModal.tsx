@@ -530,7 +530,7 @@ export function SettingsModal() {
             <AlertTriangle />
             <span>{warnings.join(' ')}</span>
           </div>
-        ) : (
+        ) : probe && !probe.ok ? null : (
           <div className="status-line status-line--ok">
             <Check /> Capability contract satisfied: vision and tool calling are on.
           </div>

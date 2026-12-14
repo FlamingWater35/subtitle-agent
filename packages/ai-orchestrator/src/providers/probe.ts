@@ -52,7 +52,7 @@ export async function probeProvider(
     });
     const toolCalling = response.toolCalls.some((call) => call.name === 'ping');
     return {
-      ok: true,
+      ok: toolCalling,
       vision: true,
       toolCalling,
       message: toolCalling

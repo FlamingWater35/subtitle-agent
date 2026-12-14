@@ -87,6 +87,16 @@ Tauri stages the sidecars next to the executable. Confirm that `ffmpeg` and
 `ffprobe` are present in the bundle and that Settings → Media engine reports
 `bundled` (or `managed` after an update).
 
+## Provider requests are blocked on desktop
+
+`http:default` enables the fetch commands but deliberately grants no origins.
+Without an allow list every provider probe fails with "URL not allowed on the
+configured scope", even though the endpoint works in a browser. The default
+capability grants HTTPS on port 443 and loopback HTTP on any port for Ollama,
+vLLM, and LM Studio. If you add a provider on a LAN address, extend the
+`http:default` allow list in `src-tauri/capabilities/default.json`; do not replace
+it with an unrestricted scheme.
+
 ## VS Code shows stale Rust errors
 
 `rust-analyzer` sometimes reports `cannot find function command` on

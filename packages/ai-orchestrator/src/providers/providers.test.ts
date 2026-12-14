@@ -6,6 +6,7 @@ import { GeminiProvider } from './gemini.js';
 import { withRetry } from './retry.js';
 import { preflightProvider, createProviderConfig } from './registry.js';
 import { listProviderModels } from './models.js';
+import { probeProvider } from './probe.js';
 import { ProviderError, type ChatMessage } from './types.js';
 
 interface RecordedRequest {
@@ -362,5 +363,46 @@ describe('provider model catalog', () => {
       name: 'ProviderError',
       status: 401,
     });
+  });
+});
+
+describe('provider capability probe', () => {
+  it('reports vision success without pretending tool calling passed', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({ choices: [{ message: { content: 'Yellow' }, finish_reason: 'stop' }] }),
+    );
+    const config = createProviderConfig('openai', {
+      baseUrl: 'https://example.test/v1',
+      modelId: 'probe-test',
+    });
+    const result = await probeProvider(config, http, 'secret');
+
+    expect(result).toMatchObject({ ok: false, vision: true, toolCalling: false });
+    expect(result.message).toContain('did not call');
+  });
+
+  it('passes when the model calls the ping tool', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                { id: 'call_1', type: 'function', function: { name: 'ping', arguments: '{"value":1}' } },
+              ],
+            },
+            finish_reason: 'tool_calls',
+          },
+        ],
+      }),
+    );
+    const config = createProviderConfig('openai', {
+      baseUrl: 'https://example.test/v1',
+      modelId: 'probe-test',
+    });
+    const result = await probeProvider(config, http, 'secret');
+
+    expect(result).toMatchObject({ ok: true, vision: true, toolCalling: true });
   });
 });
