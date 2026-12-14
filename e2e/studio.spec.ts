@@ -64,6 +64,9 @@ test.describe('launcher and demo workspace', () => {
     await expect(fetchModels).toBeDisabled();
     await expect(page.locator('#settings-model')).toHaveValue('');
     await expect(page.locator('.modal').getByRole('button', { name: /Test vision/i })).toBeVisible();
+    await expect(
+      page.getByRole('checkbox', { name: /Auto-approve destructive edits/i }),
+    ).not.toBeChecked();
   });
 
   test('transport controls and keyboard shortcuts respond', async ({ page }) => {

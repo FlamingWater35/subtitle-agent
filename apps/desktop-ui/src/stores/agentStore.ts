@@ -1,7 +1,9 @@
 import { create } from 'zustand';
+import { startTransition } from 'react';
 import {
   AGENT_TOOLS,
   buildSystemPrompt,
+  findTool,
   getToolsForMode,
   messageText,
   preflightProvider,
@@ -13,6 +15,7 @@ import {
   type ChatMessage,
   type TokenUsage,
 } from '@subtitle-agent/ai-orchestrator';
+import type { PlatformPorts } from '@subtitle-agent/platform-ports';
 import { renderGlossaryContext, selectRelevantGlossary } from '@subtitle-agent/core-domain';
 import { useProjectStore } from './projectStore.js';
 import { useSettingsStore } from './settingsStore.js';
@@ -20,6 +23,11 @@ import { useUiStore } from './uiStore.js';
 
 export interface AgentToolView extends AgentToolEvent {
   label: string;
+}
+
+export interface AgentApproval {
+  reason: string;
+  tool: AgentToolView | null;
 }
 
 export type AgentItem =
@@ -74,6 +82,70 @@ function itemId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(finish);
+    }
+    setTimeout(finish, 50);
+  });
+}
+
+function createToolContext(platform: PlatformPorts, allowDestructive: boolean): AgentToolContext {
+  return {
+    getDocument: () => useProjectStore.getState().document,
+    getGlossary: () => useProjectStore.getState().glossary,
+    getMedia: () => useProjectStore.getState().media,
+    getMediaFile: () => useProjectStore.getState().mediaFile,
+    mediaEngine: platform.media,
+    rag: useProjectStore.getState().sources.length > 0 ? platform.rag : null,
+    sourceCount: useProjectStore.getState().sources.length,
+    mode: useProjectStore.getState().document.format,
+    allowDestructive,
+    applyEdits: async (operations, reason) => {
+      return useProjectStore.getState().applyAgentEdits(operations, reason, allowDestructive);
+    },
+    upsertGlossary: async (entries) => {
+      const result = useProjectStore.getState().upsertGlossary(
+        entries.map((entry) => ({
+          sourceTerm: entry.sourceTerm,
+          targetTerm: entry.targetTerm,
+          aliases: entry.aliases,
+          category: entry.category,
+          notes: entry.notes,
+          preferredStyle: entry.preferredStyle,
+        })),
+      );
+      return {
+        entries: result.entries,
+        rejected: result.rejected.length,
+        conflicts: result.conflicts.map((conflict) => ({
+          key: conflict.key,
+          resolution: conflict.resolution,
+        })),
+      };
+    },
+    createCheckpoint: async (label) => {
+      const checkpoint = useProjectStore.getState().createCheckpoint(label);
+      return { id: checkpoint.id, label: checkpoint.label };
+    },
+    loadEmbeddedSubtitle: async (streamIndex) => {
+      const result = await useProjectStore.getState().openEmbeddedSubtitle(streamIndex);
+      if (!result) throw new Error('The embedded subtitle track could not be loaded.');
+      return result;
+    },
+    openVideoExport: async (preset) => {
+      useUiStore.getState().openVideoExport(preset);
+    },
+  };
+}
+
 interface AgentState {
   items: AgentItem[];
   providerMessages: ChatMessage[];
@@ -83,12 +155,14 @@ interface AgentState {
   status: AgentRunStatus | null;
   usage: TokenUsage | null;
   steps: number;
-  pendingApproval: boolean;
+  pendingApproval: AgentApproval | null;
+  approvalBusy: boolean;
   contextNotice: string | null;
   send(prompt: string): Promise<void>;
   stop(): void;
   clearSession(): void;
-  dismissApproval(): void;
+  approvePending(): Promise<void>;
+  rejectPending(): void;
 }
 
 let controller: AbortController | null = null;
@@ -102,7 +176,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   status: null,
   usage: null,
   steps: 0,
-  pendingApproval: false,
+  pendingApproval: null,
+  approvalBusy: false,
   contextNotice: null,
 
   async send(prompt) {
@@ -152,52 +227,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       selectedLineIds: project.selectedIds,
     });
 
-    const toolContext: AgentToolContext = {
-      getDocument: () => useProjectStore.getState().document,
-      getGlossary: () => useProjectStore.getState().glossary,
-      getMedia: () => useProjectStore.getState().media,
-      getMediaFile: () => useProjectStore.getState().mediaFile,
-      mediaEngine: platform.media,
-      rag: project.sources.length > 0 ? platform.rag : null,
-      sourceCount: project.sources.length,
-      mode: project.document.format,
-      allowDestructive: false,
-      applyEdits: async (operations, reason) => {
-        return useProjectStore.getState().applyAgentEdits(operations, reason, false);
-      },
-      upsertGlossary: async (entries) => {
-        const result = useProjectStore.getState().upsertGlossary(
-          entries.map((entry) => ({
-            sourceTerm: entry.sourceTerm,
-            targetTerm: entry.targetTerm,
-            aliases: entry.aliases,
-            category: entry.category,
-            notes: entry.notes,
-            preferredStyle: entry.preferredStyle,
-          })),
-        );
-        return {
-          entries: result.entries,
-          rejected: result.rejected.length,
-          conflicts: result.conflicts.map((conflict) => ({
-            key: conflict.key,
-            resolution: conflict.resolution,
-          })),
-        };
-      },
-      createCheckpoint: async (label) => {
-        const checkpoint = useProjectStore.getState().createCheckpoint(label);
-        return { id: checkpoint.id, label: checkpoint.label };
-      },
-      loadEmbeddedSubtitle: async (streamIndex) => {
-        const result = await useProjectStore.getState().openEmbeddedSubtitle(streamIndex);
-        if (!result) throw new Error('The embedded subtitle track could not be loaded.');
-        return result;
-      },
-      openVideoExport: async (preset) => {
-        useUiStore.getState().openVideoExport(preset);
-      },
-    };
+    const allowDestructive = settings.getState().autoApproveDestructive;
+    const toolContext = createToolContext(platform, allowDestructive);
 
     controller = new AbortController();
     const userItem: AgentItem = { id: itemId('user'), kind: 'user', text };
@@ -207,9 +238,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       aborting: false,
       error: null,
       status: null,
-      pendingApproval: false,
+      pendingApproval: null,
+      approvalBusy: false,
       contextNotice: null,
     }));
+    // Let the new message and the running indicator paint before the provider
+    // request starts. The network is off-main-thread; this only removes the
+    // single-frame hitch from starting a long run.
+    await nextPaint();
 
     const prior = get().providerMessages;
     const messages = [...prior, textMessage('user', text)];
@@ -224,60 +260,60 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         tools: getToolsForMode(project.document.format, project.sources.length > 0),
         toolContext,
         maxSteps: settings.getState().maxSteps,
-        allowDestructive: false,
+        allowDestructive,
         signal: controller.signal,
         onEvent: (event) => {
           switch (event.type) {
             case 'assistant': {
               const content = messageText(event.message).trim();
               if (!content) break;
-              set((state) => ({
-                items: [
-                  ...state.items,
-                  {
-                    id: itemId('assistant'),
-                    kind: 'assistant',
-                    text: content,
-                    meta: `Step ${event.step}`,
-                  },
-                ],
-              }));
+              startTransition(() => {
+                set((state) => ({
+                  items: [
+                    ...state.items,
+                    {
+                      id: itemId('assistant'),
+                      kind: 'assistant',
+                      text: content,
+                      meta: `Step ${event.step}`,
+                    },
+                  ],
+                }));
+              });
               break;
             }
             case 'tool_started': {
               const view: AgentToolView = { ...event.tool, label: toolLabel(event.tool.name) };
-              set((state) => ({
-                items: [
-                  ...state.items,
-                  { id: `tool-${event.tool.callId}`, kind: 'tool', tool: view },
-                ],
-              }));
+              startTransition(() => {
+                set((state) => ({
+                  items: [
+                    ...state.items,
+                    { id: `tool-${event.tool.callId}`, kind: 'tool', tool: view },
+                  ],
+                }));
+              });
               break;
             }
             case 'tool_finished': {
               const view: AgentToolView = { ...event.tool, label: toolLabel(event.tool.name) };
-              set((state) => ({
-                items: state.items.map((item) =>
-                  item.kind === 'tool' && item.id === `tool-${event.tool.callId}`
-                    ? { ...item, tool: view }
-                    : item,
-                ),
-              }));
+              startTransition(() => {
+                set((state) => ({
+                  items: state.items.map((item) =>
+                    item.kind === 'tool' && item.id === `tool-${event.tool.callId}`
+                      ? { ...item, tool: view }
+                      : item,
+                  ),
+                }));
+              });
               break;
             }
             case 'approval_required': {
-              set({ pendingApproval: true });
-              set((state) => ({
-                items: [
-                  ...state.items,
-                  {
-                    id: itemId('approval'),
-                    kind: 'notice',
-                    text: `Paused for approval. ${event.reason}`,
-                    meta: 'Nothing was applied',
-                  },
-                ],
-              }));
+              set({
+                pendingApproval: {
+                  reason: event.reason,
+                  tool: { ...event.tool, label: toolLabel(event.tool.name) },
+                },
+              });
               break;
             }
             case 'compaction': {
@@ -312,19 +348,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       });
 
       if (result.status === 'needs_approval') {
-        set({ pendingApproval: true });
-        if (!get().items.some((item) => item.kind === 'notice' && item.text.includes('Paused for approval'))) {
-          set((state) => ({
-            items: [
-              ...state.items,
-              {
-                id: itemId('approval'),
-                kind: 'notice',
-                text: 'Paused before a destructive batch. Nothing was applied. Ask for a smaller edit or review the affected lines first.',
-                meta: 'Awaiting your decision',
-              },
-            ],
-          }));
+        if (!get().pendingApproval) {
+          set({
+            pendingApproval: {
+              reason:
+                result.finalText ||
+                'This edit needs approval before it can be applied. Nothing was changed.',
+              tool: null,
+            },
+          });
         }
       } else if (result.status === 'error') {
         set({ error: result.finalText || 'The provider returned an error.' });
@@ -388,13 +420,150 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       status: null,
       usage: null,
       steps: 0,
-      pendingApproval: false,
+      pendingApproval: null,
+      approvalBusy: false,
       contextNotice: null,
     });
   },
 
-  dismissApproval() {
-    set({ pendingApproval: false });
+  async approvePending() {
+    const approval = get().pendingApproval;
+    if (!approval?.tool || get().approvalBusy) return;
+    const platform = useProjectStore.getState().platform;
+    if (!platform) {
+      useUiStore.getState().pushToast({
+        title: 'Platform is not ready',
+        message: 'Reopen the project and try the approval again.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const tool = approval.tool;
+    set({ approvalBusy: true });
+    try {
+      const definition = findTool(
+        tool.name,
+        useProjectStore.getState().document.format,
+        useProjectStore.getState().sources.length > 0,
+      );
+      if (!definition) throw new Error(`The ${tool.name} tool is no longer available.`);
+      const parsed = definition.schema.safeParse(tool.arguments ?? {});
+      if (!parsed.success) {
+        throw new Error(
+          parsed.error.issues
+            .slice(0, 4)
+            .map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`)
+            .join('; '),
+        );
+      }
+
+      const started = Date.now();
+      const result = await definition.execute(parsed.data, createToolContext(platform, true));
+      if (result.requiresApproval) {
+        throw new Error('The edit still requires approval. Review the project and try again.');
+      }
+      const nextTool: AgentToolView = {
+        ...tool,
+        status: result.isError ? 'error' : 'ok',
+        content: result.content,
+        images: result.images?.length ?? 0,
+        imagePreviews: result.images?.map((image) => ({
+          dataUrl: image.dataUrl,
+          alt: image.alt ?? 'Tool image',
+        })),
+        meta: result.meta,
+        durationMs: Date.now() - started,
+      };
+      set((state) => ({
+        approvalBusy: false,
+        pendingApproval: null,
+        status: null,
+        items: [
+          ...state.items.map((item) =>
+            item.kind === 'tool' && item.id === `tool-${tool.callId}`
+              ? { ...item, tool: nextTool }
+              : item,
+          ),
+          {
+            id: itemId('approved'),
+            kind: 'notice',
+            text: result.isError
+              ? `Approval failed. ${result.content}`
+              : 'Approved once. The pending edit was applied.',
+            meta: result.isError ? 'Nothing was applied' : 'Undo remains available',
+          },
+        ],
+        providerMessages: state.providerMessages.map((message) =>
+          message.role === 'tool' && message.toolCallId === tool.callId
+            ? {
+                ...message,
+                content: [
+                  {
+                    type: 'text' as const,
+                    text: result.isError
+                      ? `The user approved the edit, but it failed: ${result.content}`
+                      : `The user approved the pending edit. Result:\n${result.content}`,
+                  },
+                ],
+                isError: result.isError ?? false,
+              }
+            : message,
+        ),
+      }));
+    } catch (error) {
+      set({ approvalBusy: false });
+      useUiStore.getState().pushToast({
+        title: 'Could not apply the approved edit',
+        message: error instanceof Error ? error.message : String(error),
+        tone: 'error',
+      });
+    }
+  },
+
+  rejectPending() {
+    const approval = get().pendingApproval;
+    if (!approval) return;
+    const callId = approval.tool?.callId;
+    set((state) => ({
+      pendingApproval: null,
+      approvalBusy: false,
+      status: null,
+      items: [
+        ...state.items.map((item) =>
+          item.kind === 'tool' && callId && item.id === `tool-${callId}`
+            ? {
+                ...item,
+                tool: {
+                  ...item.tool,
+                  status: 'rejected' as const,
+                  content: 'Rejected by you. No changes were applied.',
+                },
+              }
+            : item,
+        ),
+        {
+          id: itemId('rejected'),
+          kind: 'notice',
+          text: 'Approval rejected. Nothing was applied.',
+          meta: 'Ask the agent for a safer edit',
+        },
+      ],
+      providerMessages: state.providerMessages.map((message) =>
+        message.role === 'tool' && callId && message.toolCallId === callId
+          ? {
+              ...message,
+              content: [
+                {
+                  type: 'text' as const,
+                  text: 'The user rejected this destructive edit. No changes were applied. Propose a safer edit or ask what to change.',
+                },
+              ],
+              isError: false,
+            }
+          : message,
+      ),
+    }));
   },
 }));
 

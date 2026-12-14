@@ -28,9 +28,11 @@ export interface AgentToolEvent {
   name: string;
   arguments: unknown;
   preview: string;
-  status: 'running' | 'ok' | 'error' | 'approval';
+  status: 'running' | 'ok' | 'error' | 'approval' | 'rejected';
   content?: string;
   images?: number;
+  imagePreviews?: Array<{ dataUrl: string; alt: string }>;
+  meta?: Record<string, unknown>;
   durationMs?: number;
 }
 
@@ -289,6 +291,11 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
           status: result.requiresApproval ? 'approval' : result.isError ? 'error' : 'ok',
           content: result.content,
           images: result.images?.length ?? 0,
+          imagePreviews: result.images?.map((image) => ({
+            dataUrl: image.dataUrl,
+            alt: image.alt ?? 'Tool image',
+          })),
+          meta: result.meta,
           durationMs,
         };
         toolEvents.push(finished);

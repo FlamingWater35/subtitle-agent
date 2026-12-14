@@ -19,6 +19,13 @@ when a version section is missing.
   verify rendered signs.
 - Agent replies render as Markdown: headings, lists, tables, task lists, quotes,
   links, safe inline images, and syntax-highlighted code blocks with copy actions.
+- Agent tool cards for frame and video-range inspection collapse by default, expose
+  the returned images in a zoomable lightbox, and keep long tool output scrollable.
+- Destructive edits now show an Approve once / Reject card instead of ending with no
+  choice. Auto-approval is available per run from Settings and from the approval card.
+- Agent runs yield a frame before the provider call, and chat updates are interruptible.
+  The transcript scrolls only while the reader is at the bottom, with a jump-to-latest
+  control when new activity arrives above.
 - OpenAI, Anthropic, Google Gemini, OpenRouter, and custom OpenAI-compatible providers
   with user-managed model ids, live model catalogs, encrypted key storage, capability
   probes, retries, and cancellable runs.

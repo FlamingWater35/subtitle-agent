@@ -17,6 +17,7 @@ const PROVIDER_KEY = 'subtitle-agent:provider:v1';
 interface StoredProvider {
   config: ProviderConfig;
   maxSteps: number;
+  autoApproveDestructive?: boolean;
 }
 
 function defaultConfig(): ProviderConfig {
@@ -37,12 +38,16 @@ function readStored(): StoredProvider | null {
   }
 }
 
-function persist(config: ProviderConfig, maxSteps: number): void {
+function persist(config: ProviderConfig, maxSteps: number, autoApproveDestructive: boolean): void {
   try {
     const { apiKeyRef: _apiKeyRef, ...safe } = config;
     localStorage.setItem(
       PROVIDER_KEY,
-      JSON.stringify({ config: { ...safe, apiKeyRef: config.apiKeyRef }, maxSteps }),
+      JSON.stringify({
+        config: { ...safe, apiKeyRef: config.apiKeyRef },
+        maxSteps,
+        autoApproveDestructive,
+      }),
     );
   } catch {
     // Settings never block editing if storage is unavailable.
@@ -52,6 +57,7 @@ function persist(config: ProviderConfig, maxSteps: number): void {
 interface SettingsState {
   config: ProviderConfig;
   maxSteps: number;
+  autoApproveDestructive: boolean;
   hasKey: boolean;
   keyBackend: 'keyring' | 'webcrypto' | 'memory' | null;
   initialized: boolean;
@@ -64,6 +70,7 @@ interface SettingsState {
   update(patch: Partial<ProviderConfig>): void;
   updateCapabilities(patch: Partial<ProviderConfig['capabilities']>): void;
   setMaxSteps(value: number): void;
+  setAutoApproveDestructive(value: boolean): void;
   saveKey(key: string): Promise<boolean>;
   removeKey(): Promise<void>;
   testVision(): Promise<void>;
@@ -74,6 +81,7 @@ interface SettingsState {
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   config: defaultConfig(),
   maxSteps: 25,
+  autoApproveDestructive: false,
   hasKey: false,
   keyBackend: null,
   initialized: false,
@@ -98,6 +106,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({
       config,
       maxSteps: Math.max(1, Math.min(60, stored?.maxSteps ?? 25)),
+      autoApproveDestructive: stored?.autoApproveDestructive ?? false,
       hasKey,
       keyBackend,
       initialized: true,
@@ -128,7 +137,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         .then((value) => set({ hasKey: Boolean(value) }))
         .catch(() => set({ hasKey: false }));
     }
-    persist(config, get().maxSteps);
+    persist(config, get().maxSteps, get().autoApproveDestructive);
   },
 
   setModel(modelId) {
@@ -138,25 +147,30 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       modelId,
     };
     set({ config: next, probeResult: null, probeError: null });
-    persist(next, get().maxSteps);
+    persist(next, get().maxSteps, get().autoApproveDestructive);
   },
 
   update(patch) {
     const next = { ...get().config, ...patch };
     set({ config: next });
-    persist(next, get().maxSteps);
+    persist(next, get().maxSteps, get().autoApproveDestructive);
   },
 
   updateCapabilities(patch) {
     const next = { ...get().config, capabilities: { ...get().config.capabilities, ...patch } };
     set({ config: next });
-    persist(next, get().maxSteps);
+    persist(next, get().maxSteps, get().autoApproveDestructive);
   },
 
   setMaxSteps(value) {
     const maxSteps = Math.max(1, Math.min(60, Math.round(value)));
     set({ maxSteps });
-    persist(get().config, maxSteps);
+    persist(get().config, maxSteps, get().autoApproveDestructive);
+  },
+
+  setAutoApproveDestructive(value) {
+    set({ autoApproveDestructive: value });
+    persist(get().config, get().maxSteps, value);
   },
 
   async saveKey(key) {
@@ -230,7 +244,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   persist() {
-    persist(get().config, get().maxSteps);
+    persist(get().config, get().maxSteps, get().autoApproveDestructive);
   },
 
   resetProbe() {

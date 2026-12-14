@@ -42,6 +42,7 @@ export function SettingsModal() {
   const pushToast = useUiStore((state) => state.pushToast);
   const [draft, setDraft] = useState<ProviderConfig>(initial.config);
   const [maxSteps, setMaxSteps] = useState(initial.maxSteps);
+  const [autoApprove, setAutoApprove] = useState(initial.autoApproveDestructive);
   const [apiKey, setApiKey] = useState('');
   const [hasKey, setHasKey] = useState(initial.hasKey);
   const [saving, setSaving] = useState(false);
@@ -216,6 +217,7 @@ export function SettingsModal() {
       const settings = useSettingsStore.getState();
       settings.update(draft);
       settings.setMaxSteps(maxSteps);
+      settings.setAutoApproveDestructive(autoApprove);
       settings.persist();
       if (apiKey.trim()) {
         const saved = await settings.saveKey(apiKey);
@@ -556,8 +558,17 @@ export function SettingsModal() {
             {maxSteps}
           </span>
         </div>
+        <label className="switch" style={{ marginTop: 8 }}>
+          <input
+            type="checkbox"
+            checked={autoApprove}
+            onChange={(event) => setAutoApprove(event.target.checked)}
+          />
+          Auto-approve destructive edits
+        </label>
         <div className="faint" style={{ fontSize: '0.5938rem', marginTop: 4 }}>
-          Destructive batches always pause for approval. Undo and checkpoints remain available.
+          When off, destructive batches wait for an Approve once prompt. Undo and checkpoints
+          remain available either way.
         </div>
       </section>
 

@@ -9,7 +9,7 @@ import {
   toToolSchema,
   type AgentToolContext,
 } from './tools.js';
-import { runAgent } from './loop.js';
+import { runAgent, type AgentToolEvent } from './loop.js';
 import { compactMessages } from './compactor.js';
 import { planFrameTimestamps } from './frame-planner.js';
 import { createProviderConfig } from '../providers/registry.js';
@@ -480,6 +480,65 @@ describe('agent loop', () => {
     });
     expect(result.status).toBe('needs_approval');
     expect(getDocument().events).toHaveLength(13);
+  });
+
+  it('applies a destructive batch when the run is pre-approved', async () => {
+    const { context, getDocument } = createContext();
+    const ids = getDocument().events.slice(0, 4).map((event) => event.id);
+    const http = new MockHttp([
+      () =>
+        toolCallResponse('batch_edit_subtitles', {
+          reason: 'Delete four',
+          ops: ids.map((id) => ({ op: 'delete', id })),
+        }),
+      () => contentResponse('Deleted.'),
+    ]);
+    const result = await runAgent({
+      provider: config,
+      apiKey: '',
+      http,
+      systemPrompt: 'You are a subtitle editor.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Delete those.' }] }],
+      tools: getToolsForMode('ass', false),
+      toolContext: context,
+      allowDestructive: true,
+      maxSteps: 3,
+    });
+    expect(result.status).toBe('completed');
+    expect(getDocument().events).toHaveLength(9);
+  });
+
+  it('exposes returned images and metadata on tool events', async () => {
+    const http = new MockHttp([
+      () =>
+        toolCallResponse('inspect_video_range', {
+          start_ms: 0,
+          end_ms: 30_000,
+          max_frames: 9,
+          strategy: 'scene_changes',
+          render_subtitles: false,
+        }),
+      () => contentResponse('The sign is at the top.'),
+    ]);
+    const { context } = createContext();
+    const finished: AgentToolEvent[] = [];
+    const result = await runAgent({
+      provider: config,
+      apiKey: '',
+      http,
+      systemPrompt: 'You are a subtitle editor.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect the opening.' }] }],
+      tools: getToolsForMode('ass', false),
+      toolContext: context,
+      maxSteps: 3,
+      onEvent: (event) => {
+        if (event.type === 'tool_finished') finished.push(event.tool);
+      },
+    });
+
+    expect(result.status).toBe('completed');
+    expect(finished[0]?.imagePreviews?.[0]?.dataUrl).toMatch(/^data:image\//);
+    expect(finished[0]?.meta?.frameTimestamps).toBeInstanceOf(Array);
   });
 
   it('stops a run when the signal is already aborted', async () => {

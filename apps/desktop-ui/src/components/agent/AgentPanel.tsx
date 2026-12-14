@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
   AlertTriangle,
   ArrowUp,
   Check,
+  ChevronDown,
   CircleHelp,
   Image,
   Loader2,
   MessageSquarePlus,
   Paperclip,
+  ShieldAlert,
   Square,
   Sparkles,
   Wand2,
@@ -18,7 +22,11 @@ import {
   isTemplateEnabled,
   type PromptTemplate,
 } from '@subtitle-agent/ai-orchestrator';
-import { useAgentStore, type AgentItem, type AgentToolView } from '../../stores/agentStore.js';
+import {
+  useAgentStore,
+  type AgentItem,
+  type AgentToolView,
+} from '../../stores/agentStore.js';
 import { useProjectStore } from '../../stores/projectStore.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
@@ -27,25 +35,41 @@ import { Markdown } from './Markdown.js';
 
 function StatusIcon({ status }: { status: AgentToolView['status'] }) {
   if (status === 'running') return <Loader2 className="spin" />;
-  if (status === 'error') return <X />;
+  if (status === 'error' || status === 'rejected') return <X />;
   if (status === 'approval') return <AlertTriangle />;
   return <Check />;
 }
 
-function ToolCard({ tool }: { tool: AgentToolView }) {
+type ToolImage = { dataUrl: string; alt: string };
+
+function ToolCard({
+  tool,
+  onOpenImage,
+}: {
+  tool: AgentToolView;
+  onOpenImage: (image: ToolImage) => void;
+}) {
+  const collapsible = tool.name === 'inspect_video_range' || tool.name === 'inspect_frame';
+  const [open, setOpen] = useState(!collapsible);
+  useEffect(() => {
+    if (tool.status === 'approval' || tool.status === 'error') setOpen(true);
+  }, [tool.status]);
   const summary = Object.entries((tool.arguments ?? {}) as Record<string, unknown>)
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
     .slice(0, 3)
     .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : Array.isArray(value) ? `${value.length} items` : JSON.stringify(value)}`)
     .join(' · ');
 
-  const text = tool.content
-    ? tool.content.replace(/\s+/g, ' ').slice(0, 240) + (tool.content.length > 240 ? '…' : '')
-    : null;
+  const previews = tool.imagePreviews ?? [];
 
   return (
-    <div className="tool">
-      <div className="tool__head">
+    <div className={`tool${open ? ' tool--open' : ''}`}>
+      <button
+        type="button"
+        className="tool__head"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+      >
         <span className="tool__icon">
           {tool.name.startsWith('inspect') ? <Image /> : <Sparkles />}
         </span>
@@ -58,11 +82,31 @@ function ToolCard({ tool }: { tool: AgentToolView }) {
           {tool.status}
           {tool.durationMs ? ` · ${tool.durationMs} ms` : ''}
         </span>
-      </div>
-      {text || tool.images ? (
+        <ChevronDown className={`tool__chevron${open ? ' tool__chevron--open' : ''}`} />
+      </button>
+      {open && (tool.content || tool.images) ? (
         <div className="tool__body">
-          {text ? <span>{text}</span> : null}
-          {tool.images ? (
+          {tool.content ? <div className="tool__content">{tool.content}</div> : null}
+          {previews.length > 0 ? (
+            <>
+              <div className={`tool__images${previews.length === 1 ? ' tool__images--single' : ''}`}>
+                {previews.map((image, index) => (
+                  <button
+                    type="button"
+                    className="tool__image-btn"
+                    onClick={() => onOpenImage(image)}
+                    aria-label={`Open ${image.alt || `image ${index + 1}`}`}
+                    key={`${image.alt}-${index}`}
+                  >
+                    <img src={image.dataUrl} alt={image.alt} loading="lazy" decoding="async" />
+                  </button>
+                ))}
+              </div>
+              <div className="msg__meta" style={{ marginTop: 6 }}>
+                <Image size={9} /> {previews.length} image{previews.length === 1 ? '' : 's'} returned
+              </div>
+            </>
+          ) : tool.images ? (
             <>
               <div className="tool__sheet" aria-label={`${tool.images} produced frames`}>
                 {Array.from({ length: Math.min(9, Math.max(1, tool.images)) }).map((_, index) => (
@@ -80,8 +124,14 @@ function ToolCard({ tool }: { tool: AgentToolView }) {
   );
 }
 
-function ChatItem({ item }: { item: AgentItem }) {
-  if (item.kind === 'tool') return <ToolCard tool={item.tool} />;
+function ChatItem({
+  item,
+  onOpenImage,
+}: {
+  item: AgentItem;
+  onOpenImage: (image: ToolImage) => void;
+}) {
+  if (item.kind === 'tool') return <ToolCard tool={item.tool} onOpenImage={onOpenImage} />;
   if (item.kind === 'notice') {
     return (
       <div className="form-note">
@@ -160,6 +210,33 @@ function TemplateButton({
   );
 }
 
+function ImageLightbox({ image, onClose }: { image: ToolImage; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="image-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={image.alt || 'Tool image'}
+      onClick={onClose}
+    >
+      <button type="button" className="image-lightbox__close" onClick={onClose} aria-label="Close">
+        <X />
+      </button>
+      <img src={image.dataUrl} alt={image.alt} onClick={(event) => event.stopPropagation()} />
+      {image.alt ? <div className="image-lightbox__caption">{image.alt}</div> : null}
+    </div>,
+    document.body,
+  );
+}
+
 export function AgentPanel() {
   const items = useAgentStore((state) => state.items);
   const running = useAgentStore((state) => state.running);
@@ -171,7 +248,9 @@ export function AgentPanel() {
   const error = useAgentStore((state) => state.error);
   const usage = useAgentStore((state) => state.usage);
   const pendingApproval = useAgentStore((state) => state.pendingApproval);
-  const dismissApproval = useAgentStore((state) => state.dismissApproval);
+  const approvalBusy = useAgentStore((state) => state.approvalBusy);
+  const approvePending = useAgentStore((state) => state.approvePending);
+  const rejectPending = useAgentStore((state) => state.rejectPending);
   const document = useProjectStore((state) => state.document);
   const isDemo = useProjectStore((state) => state.isDemo);
   const selectedIds = useProjectStore((state) => state.selectedIds);
@@ -179,10 +258,17 @@ export function AgentPanel() {
   const promptFocusToken = useUiStore((state) => state.promptFocusToken);
   const config = useSettingsStore((state) => state.config);
   const hasKey = useSettingsStore((state) => state.hasKey);
+  const autoApprove = useSettingsStore((state) => state.autoApproveDestructive);
+  const setAutoApprove = useSettingsStore((state) => state.setAutoApproveDestructive);
   const [draft, setDraft] = useState('');
   const [composerFocus, setComposerFocus] = useState(0);
+  const [lightbox, setLightbox] = useState<ToolImage | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [hasNew, setHasNew] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastCountRef = useRef(items.length);
+  const scrollFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (promptFocusToken === 0) return;
@@ -192,8 +278,40 @@ export function AgentPanel() {
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [items, running]);
+    if (!element) return;
+    const grew = items.length > lastCountRef.current;
+    lastCountRef.current = items.length;
+    if (atBottom) {
+      element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+    } else if (grew) {
+      setHasNew(true);
+    }
+  }, [items, running, atBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
+    };
+  }, []);
+
+  const handleScroll = () => {
+    if (scrollFrameRef.current !== null) return;
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      const element = scrollRef.current;
+      if (!element) return;
+      const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+      setAtBottom(nearBottom);
+      if (nearBottom) setHasNew(false);
+    });
+  };
+
+  const jumpToLatest = () => {
+    const element = scrollRef.current;
+    setAtBottom(true);
+    setHasNew(false);
+    element?.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+  };
 
   const submit = () => {
     if (running || !draft.trim()) return;
@@ -217,14 +335,14 @@ export function AgentPanel() {
 
   return (
     <div className="dock__body" style={{ minHeight: 0 }}>
-      <div className="dock__scroll" ref={scrollRef}>
+      <div className="dock__scroll" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat">
           <div className="chat__day">
             <span>Session</span>
             <span style={{ marginLeft: 'auto' }}>{document.events.length} lines in scope</span>
           </div>
           {items.map((item) => (
-            <ChatItem item={item} key={item.id} />
+            <ChatItem item={item} key={item.id} onOpenImage={setLightbox} />
           ))}
           {items.length === 0 ? (
             <div className="chat__empty-hint">
@@ -258,17 +376,6 @@ export function AgentPanel() {
               </span>
             </div>
           ) : null}
-          {pendingApproval ? (
-            <div className="form-note form-note--warn">
-              <AlertTriangle />
-              <span>
-                A destructive batch was blocked. Nothing was applied.{' '}
-                <button type="button" className="toast__action" onClick={dismissApproval}>
-                  Dismiss
-                </button>
-              </span>
-            </div>
-          ) : null}
           {error ? (
             <div className="form-note form-note--warn">
               <AlertTriangle />
@@ -276,7 +383,56 @@ export function AgentPanel() {
             </div>
           ) : null}
         </div>
+        {!atBottom ? (
+          <button type="button" className="chat__jump" onClick={jumpToLatest}>
+            <ArrowDown />
+            {hasNew ? 'New activity' : 'Jump to latest'}
+          </button>
+        ) : null}
       </div>
+
+      {pendingApproval ? (
+        <div className="approval" role="alertdialog" aria-label="Approval needed">
+          <div className="approval__head">
+            <ShieldAlert />
+            <span>Approval needed</span>
+            {pendingApproval.tool ? (
+              <span className="approval__tool">{pendingApproval.tool.label}</span>
+            ) : null}
+          </div>
+          <div className="approval__reason">{pendingApproval.reason}</div>
+          {pendingApproval.tool?.meta?.deletedCount ? (
+            <div className="approval__meta">
+              Deletes {String(pendingApproval.tool.meta.deletedCount)} line
+              {String(pendingApproval.tool.meta.deletedCount) === '1' ? '' : 's'}
+            </div>
+          ) : null}
+          <div className="approval__actions">
+            {pendingApproval.tool ? (
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => void approvePending()}
+                disabled={approvalBusy}
+              >
+                {approvalBusy ? <Loader2 className="spin" /> : <Check />}
+                Approve once
+              </button>
+            ) : null}
+            <button type="button" className="btn btn--sm" onClick={rejectPending}>
+              Reject
+            </button>
+            <label className="switch approval__auto">
+              <input
+                type="checkbox"
+                checked={autoApprove}
+                onChange={(event) => setAutoApprove(event.target.checked)}
+              />
+              Auto-approve future runs
+            </label>
+          </div>
+        </div>
+      ) : null}
 
       <div className="composer">
         <div className="templates">
@@ -362,6 +518,7 @@ export function AgentPanel() {
           </span>
         </div>
       </div>
+      {lightbox ? <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} /> : null}
     </div>
   );
 }
