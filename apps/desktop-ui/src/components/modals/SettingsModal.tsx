@@ -203,7 +203,6 @@ export function SettingsModal() {
       const key = apiKey.trim() || (await platform.secrets.get(draft.apiKeyRef)) || '';
       const result = await probeProvider(draft, platform.http, key);
       setProbe(result);
-      if (!result.ok) setProbeError(result.message);
     } catch (error) {
       setProbeError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -515,7 +514,7 @@ export function SettingsModal() {
         </div>
         {probe?.message ? (
           <div className={`form-note${probe.ok ? '' : ' form-note--warn'}`} style={{ marginTop: 8 }}>
-            <ShieldCheck />
+            {probe.ok ? <ShieldCheck /> : <AlertTriangle />}
             <span>{probe.message}</span>
           </div>
         ) : null}

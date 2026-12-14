@@ -378,7 +378,7 @@ describe('provider capability probe', () => {
     const result = await probeProvider(config, http, 'secret');
 
     expect(result).toMatchObject({ ok: false, vision: true, toolCalling: false });
-    expect(result.message).toContain('did not call');
+    expect(result.message).toContain('no tool call');
   });
 
   it('passes when the model calls the ping tool', async () => {
@@ -404,5 +404,31 @@ describe('provider capability probe', () => {
     const result = await probeProvider(config, http, 'secret');
 
     expect(result).toMatchObject({ ok: true, vision: true, toolCalling: true });
+  });
+
+  it('gives reasoning models room to finish the tool call', async () => {
+    const http = new MockHttp(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                { id: 'call_1', type: 'function', function: { name: 'ping', arguments: '{"value":1}' } },
+              ],
+            },
+            finish_reason: 'tool_calls',
+          },
+        ],
+      }),
+    );
+    const config = createProviderConfig('openrouter', {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      modelId: 'reasoning-test',
+    });
+    await probeProvider(config, http, 'secret');
+
+    const body = JSON.parse(String(http.requests[0]?.init.body)) as { max_tokens: number };
+    expect(body.max_tokens).toBeGreaterThanOrEqual(512);
   });
 });

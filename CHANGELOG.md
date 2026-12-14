@@ -32,4 +32,6 @@ when a version section is missing.
 - Kept seek drags alive outside the seek bar and rendered frames while dragging.
 - Reopened recent desktop sessions directly instead of showing a file picker.
 - Scoped desktop HTTP access so provider connections work in release builds.
+- Gave reasoning models enough completion budget to finish the vision/tool probe and
+  removed the duplicate probe warning in Settings.
 - Regenerated the executable icon resource when the app icon changes.

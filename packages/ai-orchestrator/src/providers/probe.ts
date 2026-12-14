@@ -47,7 +47,9 @@ export async function probeProvider(
           },
         },
       ],
-      maxTokens: 64,
+      // Reasoning models can spend the entire completion budget on hidden
+      // reasoning before emitting the tool call. 512 leaves room for both.
+      maxTokens: 512,
       temperature: 0,
     });
     const toolCalling = response.toolCalls.some((call) => call.name === 'ping');
@@ -57,7 +59,7 @@ export async function probeProvider(
       toolCalling,
       message: toolCalling
         ? 'Vision and tool calling responded.'
-        : 'Vision responded, but the model did not call the test tool.',
+        : 'Vision responded, but the model returned no tool call. Check that tool calling is enabled for this model.',
       latencyMs: Date.now() - started,
     };
   } catch (error) {
