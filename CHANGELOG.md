@@ -17,6 +17,8 @@ when a version section is missing.
 - A vision-capable agent that can inspect contact sheets and frames, query and edit
   subtitle lines, manage styles and glossary entries, search source material, and
   verify rendered signs.
+- Agent replies render as Markdown: headings, lists, tables, task lists, quotes,
+  links, safe inline images, and syntax-highlighted code blocks with copy actions.
 - OpenAI, Anthropic, Google Gemini, OpenRouter, and custom OpenAI-compatible providers
   with user-managed model ids, live model catalogs, encrypted key storage, capability
   probes, retries, and cancellable runs.

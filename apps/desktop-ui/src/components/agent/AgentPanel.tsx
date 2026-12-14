@@ -23,6 +23,7 @@ import { useProjectStore } from '../../stores/projectStore.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
 import { formatDuration } from '../../lib/format.js';
+import { Markdown } from './Markdown.js';
 
 function StatusIcon({ status }: { status: AgentToolView['status'] }) {
   if (status === 'running') return <Loader2 className="spin" />;
@@ -116,7 +117,9 @@ function ChatItem({ item }: { item: AgentItem }) {
       <div className="msg__role msg__role--assistant">
         <span className="msg__role-dot" /> Agent {item.meta ? <span className="faint">· {item.meta}</span> : null}
       </div>
-      <div className="msg__text">{item.text}</div>
+      <div className="msg__text">
+        <Markdown>{item.text}</Markdown>
+      </div>
     </div>
   );
 }
