@@ -14,9 +14,12 @@ export interface FrameExtractionRequest {
   timestampsMs: number[];
   width?: number;
   height?: number;
-  /** 0–1 crop rectangle in source coordinates. */
+  /** 0–1 crop rectangle [x, y, width, height] in source coordinates. */
   cropNorm?: [x: number, y: number, w: number, h: number];
   showCoordinateGrid?: boolean;
+  /** PlayRes used to label the coordinate grid. Defaults to the video dimensions. */
+  playResX?: number;
+  playResY?: number;
   renderSubtitles?: boolean;
   assText?: string;
   fontsDir?: string | null;

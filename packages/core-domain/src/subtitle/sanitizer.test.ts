@@ -80,6 +80,30 @@ describe('sanitizer', () => {
     expect(second.document.events[0]?.rawText).toBe(first.document.events[0]?.rawText);
   });
 
+  it('repairs backslash-less ASS override blocks and brace-wrapped line breaks', () => {
+    const doc = createDemoSubtitleDocument();
+    doc.events[0]!.rawText =
+      '{an8}{pos(205,175)}{fad(300,250)}{blur0.6}{fsp2}清{N}风{N}洞{N}—{N}惠{N}安{N}殿';
+    doc.events[1]!.rawText = '{an8\\pos(40,50)\\fad(100,100)}missing first slash';
+    const result = sanitizeDocument(doc);
+    expect(result.document.events[0]?.rawText).toBe(
+      '{\\an8}{\\pos(205,175)}{\\fad(300,250)}{\\blur0.6}{\\fsp2}清\\N风\\N洞\\N—\\N惠\\N安\\N殿',
+    );
+    expect(result.document.events[1]?.rawText).toBe('{\\an8\\pos(40,50)\\fad(100,100)}missing first slash');
+    expect(result.issues.filter((issue) => issue.code === 'sanitize.malformed-override')).toHaveLength(2);
+    const again = sanitizeDocument(result.document);
+    expect(again.issues).toEqual([]);
+    expect(again.document.events[0]?.rawText).toBe(result.document.events[0]?.rawText);
+  });
+
+  it('leaves valid override tags and unknown brace text untouched', () => {
+    const doc = createDemoSubtitleDocument();
+    doc.events[0]!.rawText = '{\\an8\\pos(10,20)}valid{unknown}';
+    const result = sanitizeDocument(doc);
+    expect(result.document.events[0]?.rawText).toBe('{\\an8\\pos(10,20)}valid{unknown}');
+    expect(result.issues.some((issue) => issue.code === 'sanitize.malformed-override')).toBe(false);
+  });
+
   it('validates without mutating and detects overlaps', () => {
     const doc = createDemoSubtitleDocument();
     doc.events[1]!.startMs = doc.events[0]!.endMs - 100;

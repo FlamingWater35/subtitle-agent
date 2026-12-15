@@ -69,6 +69,12 @@ transcodes as a last resort. JASSUB renders through libass/WASM/WebGL2, so Windo
 Linux see the same typesetting. The player component uses a `SubtitleRenderer` port-like
 interface and falls back to a DOM overlay if JASSUB cannot initialize.
 
+The desktop video element is `crossOrigin="anonymous"` because the media server runs on
+an ephemeral `127.0.0.1` port separate from the app origin; without a CORS-clean video,
+JASSUB's `VideoFrame` path throws a tainted-source error. The preview also guards manual
+renders until JASSUB is ready and `readyState >= HAVE_CURRENT_DATA`, then re-renders on
+seek/edit/font-load events instead of relying on `requestVideoFrameCallback`.
+
 Both scrub surfaces share one seek path in `PlayerStage`: each drag previews the time in
 the store and seeks the `<video>` at a throttled ~12 Hz while the pointer is down, then
 applies the exact position and resumes only if playback was running before the drag. The
@@ -118,8 +124,10 @@ The canonical types live in `packages/core-domain/src/subtitle/ast.ts`.
 - `rawText` is the lossless text payload: override tags in ASS, basic inline markup in
   SRT. Structured editing helpers build valid tags; they do not regex-rewrite user text.
 - `category` and `lastModifiedBy` are editorial metadata, excluded from file output.
-- `sanitizer` repairs unclosed braces, invalid style references, inverted/overlapping
-  timing, raw newlines, and illegal SRT markup while returning a list of issues.
+- `sanitizer` repairs unclosed braces, backslash-less ASS override blocks such as
+  `{an8}`/`{pos(205,175)}`, brace-wrapped `{N}` line breaks, invalid style references,
+  inverted/overlapping timing, raw newlines, and illegal SRT markup while returning a
+  list of issues. Repair is idempotent and valid override blocks are left untouched.
 - `SRT → ASS` maps PlayRes to the video, creates a proportionally scaled `Default` style,
   translates `<i>/<b>/<u>` to ASS tags, and creates a checkpoint. It never claims to be
   reversible.
@@ -169,16 +177,32 @@ Font selection is constrained to real files: the picker lists installed system f
 and the generated Google Fonts catalog, downloads full TTFs on demand, registers them as
 embedded fonts, and passes the bytes to JASSUB. See [docs/FONTS.md](docs/FONTS.md).
 
+Latin-only display styles (Arial, etc.) often have no CJK glyphs. When visible text
+contains CJK, kana, or Hangul, `JassubPreview` loads a bundled static subset OTF as the
+libass default font (`Noto Sans SC` for Chinese/Japanese, `Noto Sans KR` for Hangul) and
+rebuilds the renderer with that font available. The bundled files live in
+`apps/desktop-ui/public/fonts/`; Google's variable CJK TTFs are deliberately not used as
+the fallback because JASSUB does not render them reliably. If a bundled file cannot be
+read, system candidates such as Microsoft YaHei, PingFang SC, or Noto Sans CJK are tried.
+
 The loop runs up to `maxStepsPerRun` (25 default). Tool results are compact; image results
 are returned as content blocks with metadata. Failed validation is returned to the model
 as a structured error for self-correction (3 attempts), and destructive batches pause
 for user approval.
 
+`inspect_frame` accepts an optional normalized `crop_norm` (`[x, y, width, height]`, each
+within 0–1 and contained in the frame) for partial-frame close-ups; the returned frame is
+the composited source region, rendered with subtitles/grid before cropping. Desktop and
+web adapters clamp to source pixel bounds. `batch_edit_subtitles` update fields live in a
+strict per-op `line` object (`text`, with `rawText` accepted as an alias, plus timing and
+style fields); flattened top-level aliases are merged for compatibility. Empty or
+unchanged updates return an error to the model instead of reporting a successful no-op.
+
 ### 4.3 Visual funnel
 
 1. Local scene-change + silence analysis (free).
 2. Contact sheet: up to 9 frames, 426×240 tiles, stamped timestamps, one 1280×720 JPEG.
-3. High-res frame/crop with optional 10% coordinate grid and median color sample.
+3. High-res frame/crop with optional 10% coordinate grid and single source-pixel color sample.
 4. Frame verification: FFmpeg + libass renders the live ASS over the frame; capped at
    3 retries per sign.
 
@@ -343,8 +367,11 @@ pass**:
 - Complete domain core, 3 provider adapters, tool loop, browser adapter, Tauri host,
   web UI, docs, unit tests, and Playwright demo flows.
 - JASSUB is the primary renderer: it attaches to real `<video>` elements and uses
-  canvas-only manual rendering for the deterministic demo stage. A typographic DOM
-  overlay is the fallback when WebGL/workers/WASM are unavailable.
+  canvas-only manual rendering for the deterministic demo stage. Video mode also drives
+  manual rendering on seeks, document edits, and playback frames because
+  `requestVideoFrameCallback` is unreliable for paused/seeking WebView2 video; the paused
+  preview therefore matches the current ASS document. A typographic DOM overlay is the
+  fallback when WebGL/workers/WASM are unavailable or a render fails.
 - The Rust host implements tokenized range streaming, system/embedded font resolution,
   FFprobe metadata, frame/contact-sheet/waveform extraction, frame-render verification,
   OS keyring secrets, and SQLite FTS5 source search.

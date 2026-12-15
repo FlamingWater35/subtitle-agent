@@ -36,6 +36,25 @@ move. The repository tree lookup is build-time only.
 - Downloaded fonts are not uploaded anywhere. The full TTF is intentionally used instead
   of Google's per-script WOFF2 subsets so CJK and mixed-script signs render completely.
 
+## Bundled CJK fallback
+
+libass-in-WASM only sees fonts passed by the UI. A Latin display style such as Arial
+has no CJK glyphs, so without a fallback a Chinese/Japanese/Korean line renders as tofu
+boxes or question marks. `JassubPreview` detects CJK/kana/Hangul text and calls
+`useFontStore.ensureBundled(platform, kind)`:
+
+- `cjk` → `apps/desktop-ui/public/fonts/noto-sans-sc.otf` (Noto Sans SC static subset;
+  covers Chinese and Japanese kana).
+- `korean` → `apps/desktop-ui/public/fonts/noto-sans-kr.otf` (Noto Sans KR static subset;
+  covers Hangul).
+
+The selected file is passed as JASSUB's `defaultFont`; if the bundled file cannot be read,
+the preview tries installed system CJK families. Both fonts are SIL OFL 1.1; the license
+is in `apps/desktop-ui/public/fonts/NotoSansSC-LICENSE.txt`. Google's variable CJK TTFs
+(`NotoSansSC[wght].ttf`) are not usable as the bundled fallback here because JASSUB
+renders them as missing glyphs; the full pan-CJK OTF is also too large for the WASM font
+loader.
+
 ## Limits
 
 - A Google font is downloaded once per session; there is no on-disk cache for web builds.

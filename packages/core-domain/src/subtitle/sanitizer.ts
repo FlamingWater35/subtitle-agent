@@ -8,6 +8,7 @@ import {
   createDefaultStyle,
   newId,
 } from './ast.js';
+import { repairMalformedAssOverrides } from './overrides.js';
 
 export interface SanitizeOptions {
   mode?: SubtitleMode;
@@ -137,16 +138,25 @@ export function sanitizeDocument(
     seenIds.add(event.id);
 
     let text = (event.rawText ?? '').replace(/\r\n?/g, '\n');
-    if (mode === 'ass' && options.normalizeLineBreaks !== false) {
-      if (/\n/.test(text)) {
+    if (mode === 'ass') {
+      if (options.normalizeLineBreaks !== false && /\n/.test(text)) {
         issues.push({
           severity: 'warning',
           code: 'sanitize.raw-newline',
           message: `Line ${position + 1} contained a raw newline; converted to \\N.`,
         });
       }
-      text = text.replace(/\n/g, '\\N');
+      if (options.normalizeLineBreaks !== false) text = text.replace(/\n/g, '\\N');
       text = balanceBraces(text, issues, event);
+      const repaired = repairMalformedAssOverrides(text);
+      if (repaired.repaired > 0) {
+        text = repaired.text;
+        issues.push({
+          severity: 'warning',
+          code: 'sanitize.malformed-override',
+          message: `Line ${position + 1} had ${repaired.repaired} malformed ASS override block(s); override tags need a leading "\\" and line breaks are \\N. Repaired.`,
+        });
+      }
     } else if (mode === 'srt') {
       text = text.replace(/\\N/gi, '\n').replace(/\\n/gi, '\n');
       if (/\{[^}]*\\/.test(text)) {

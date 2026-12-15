@@ -8,15 +8,25 @@ export interface LoadedFont {
   source: 'google' | 'system' | 'embedded';
 }
 
+export const BUNDLED_CJK_FAMILY = 'Noto Sans SC';
+export const BUNDLED_KOREAN_FAMILY = 'Noto Sans KR';
+const BUNDLED_FONTS = {
+  cjk: { family: BUNDLED_CJK_FAMILY, url: '/fonts/noto-sans-sc.otf', fileName: 'Noto Sans SC.otf' },
+  korean: { family: BUNDLED_KOREAN_FAMILY, url: '/fonts/noto-sans-kr.otf', fileName: 'Noto Sans KR.otf' },
+} as const;
+export type BundledFontKind = keyof typeof BUNDLED_FONTS;
+
 interface FontState {
   fonts: Record<string, LoadedFont>;
   loading: Record<string, boolean>;
   errors: Record<string, string>;
   ensure(family: string, platform: PlatformPorts): Promise<LoadedFont | null>;
+  ensureBundled(platform: PlatformPorts, kind?: BundledFontKind): Promise<LoadedFont | null>;
   addEmbedded(name: string, bytes: Uint8Array): void;
 }
 
 const pending = new Map<string, Promise<LoadedFont | null>>();
+const bundledPending = new Map<BundledFontKind, Promise<LoadedFont | null>>();
 
 function installBrowserFont(family: string, bytes: Uint8Array): void {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
@@ -116,6 +126,55 @@ export const useFontStore = create<FontState>((set, get) => ({
     pending.set(family, promise);
     return promise;
   },
+  async ensureBundled(platform, kind = 'cjk') {
+    const bundled = BUNDLED_FONTS[kind];
+    const existing = get().fonts[bundled.family];
+    if (existing) return existing;
+    const inFlight = bundledPending.get(kind);
+    if (inFlight) return inFlight;
+    set((state) => ({
+      loading: { ...state.loading, [bundled.family]: true },
+      errors: { ...state.errors, [bundled.family]: '' },
+    }));
+    const promise = (async (): Promise<LoadedFont | null> => {
+      try {
+        const response = await fetch(bundled.url);
+        if (!response.ok) throw new Error(`Bundled font failed with HTTP ${response.status}.`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength < 1024) throw new Error('The bundled fallback font was empty or truncated.');
+        const font: LoadedFont = { family: bundled.family, bytes, source: 'embedded' };
+        installBrowserFont(bundled.family, bytes);
+        try {
+          await platform.fonts.registerEmbedded([{ name: bundled.fileName, bytes }]);
+        } catch {
+          // The bundled bytes are usable for this session even if the cache write fails.
+        }
+        set((state) => ({
+          fonts: state.fonts[bundled.family]
+            ? state.fonts
+            : { ...state.fonts, [bundled.family]: font },
+        }));
+        return get().fonts[bundled.family] ?? font;
+      } catch (error) {
+        set((state) => ({
+          errors: {
+            ...state.errors,
+            [bundled.family]: error instanceof Error ? error.message : String(error),
+          },
+        }));
+        return null;
+      } finally {
+        bundledPending.delete(kind);
+        set((state) => {
+          const loading = { ...state.loading };
+          delete loading[bundled.family];
+          return { loading };
+        });
+      }
+    })();
+    bundledPending.set(kind, promise);
+    return promise;
+  },
   addEmbedded(name, bytes) {
     const family = name.replace(/\.(ttf|otf|ttc|woff2?)$/i, '').trim() || name;
     set((state) => {
@@ -133,5 +192,6 @@ export const useFontStore = create<FontState>((set, get) => ({
 
 export function clearFontCache(): void {
   pending.clear();
+  bundledPending.clear();
   useFontStore.setState({ fonts: {}, loading: {}, errors: {} });
 }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { countBrightPixels, decodePng } from './png.js';
 
 test.describe('launcher and demo workspace', () => {
   test('opens the demo project with an exact libass preview', async ({ page }) => {
@@ -266,4 +267,150 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.locator('.grid__row')).toHaveCount(1);
     await expect(page.locator('.grid__row')).toContainText('Editor import');
   });
+
+  test('repairs malformed ASS override blocks when importing', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.dropzone')).toBeVisible();
+    const transfer = await page.evaluateHandle(() => {
+      const ass = [
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        'PlayResX: 1920',
+        'PlayResY: 1080',
+        '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Sign_Title,Source Han Serif SC,68,&H0042A9EB,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,1,8,0,0,0,1',
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:00.50,0:00:01.48,Sign_Title,,0,0,0,,{an8}{pos(205,175)}{fad(300,250)}{blur0.6}{fsp2}清{N}风{N}洞{N}—{N}惠{N}安{N}殿',
+        '',
+      ].join('\n');
+      const data = new DataTransfer();
+      data.items.add(new File([ass], 'malformed-sign.ass', { type: 'text/plain' }));
+      return data;
+    });
+    await page.locator('.dropzone').dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(page.locator('.workspace')).toBeVisible();
+    await expect(page.locator('.grid__row')).toHaveCount(1);
+    await page.locator('.grid__row').click();
+    const editor = page.getByRole('textbox', { name: /Text \/ override tags/ });
+    await expect(editor).toHaveValue(
+      '{\\an8}{\\pos(205,175)}{\\fad(300,250)}{\\blur0.6}{\\fsp2}清\\N风\\N洞\\N—\\N惠\\N安\\N殿',
+    );
+  });
+
+  test('renders subtitles over a paused video after seeking', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.dropzone')).toBeVisible();
+    const transfer = await page.evaluateHandle((base64) => {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], 'tiny-test.webm', { type: 'video/webm' }));
+      return data;
+    }, TINY_WEBM_BASE64);
+    await page.locator('.dropzone').dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(page.locator('.workspace')).toBeVisible();
+    await page.getByRole('button', { name: /^add line$/i }).click();
+    const editor = page.getByPlaceholder(/Dialogue, or/).first();
+    await editor.fill('{\\an8\\pos(160,15)\\fs40}HELLO');
+    await expect(page.locator('.stage__topright')).toContainText('LIBASS');
+    await page.waitForTimeout(700);
+
+    const canvas = page.locator('canvas.JASSUB');
+    await expect(canvas).toHaveCount(1);
+    await expect
+      .poll(async () => Number(await canvas.getAttribute('width')), { timeout: 15000 })
+      .toBeGreaterThan(300);
+    const scrub = page.getByRole('slider', { name: 'Playhead' });
+    const box = await scrub.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.click(box.x + box.width * 0.4, box.y + box.height / 2);
+    await page.waitForTimeout(600);
+
+    const video = page.locator('.stage video');
+    await video.evaluate((el) => {
+      el.style.visibility = 'hidden';
+    });
+    await page.waitForTimeout(250);
+    const screenshot = await page.locator('.stage').screenshot();
+    await video.evaluate((el) => {
+      el.style.visibility = '';
+    });
+    const bright = countBrightPixels(decodePng(screenshot), {
+      x0: 0.32,
+      y0: 0.12,
+      x1: 0.68,
+      y1: 0.45,
+      threshold: 220,
+    });
+    expect(bright).toBeGreaterThan(250);
+  });
+
+  test('renders CJK subtitles with the bundled fallback font', async ({ page }) => {
+    const messages: string[] = [];
+    page.on('console', (message) => messages.push(message.text()));
+    await page.goto('/');
+    await expect(page.locator('.dropzone')).toBeVisible();
+    const transfer = await page.evaluateHandle((base64) => {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], 'tiny-test.webm', { type: 'video/webm' }));
+      return data;
+    }, TINY_WEBM_BASE64);
+    await page.locator('.dropzone').dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(page.locator('.workspace')).toBeVisible();
+    await page.getByRole('button', { name: /^add line$/i }).click();
+    const editor = page.getByPlaceholder(/Dialogue, or/).first();
+    await editor.fill('{\\an8\\pos(160,15)\\fs36}清风洞');
+    await expect(page.locator('.stage__topright')).toContainText('LIBASS');
+    await expect
+      .poll(
+        () =>
+          messages.some(
+            (message) =>
+              message.includes('Using default font family') && message.includes('NotoSansSC'),
+          ),
+        { timeout: 20000 },
+      )
+      .toBe(true);
+    expect(messages.some((message) => message.includes('failed to find any fallback'))).toBe(false);
+
+    const scrub = page.getByRole('slider', { name: 'Playhead' });
+    const box = await scrub.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.click(box.x + box.width * 0.4, box.y + box.height / 2);
+    await page.waitForTimeout(500);
+
+    const video = page.locator('.stage video');
+    await video.evaluate((el) => {
+      el.style.visibility = 'hidden';
+    });
+    await page.waitForTimeout(250);
+    const screenshot = await page.locator('.stage').screenshot();
+    await video.evaluate((el) => {
+      el.style.visibility = '';
+    });
+    const bright = countBrightPixels(decodePng(screenshot), {
+      x0: 0.28,
+      y0: 0.06,
+      x1: 0.72,
+      y1: 0.45,
+      threshold: 220,
+    });
+    expect(bright).toBeGreaterThan(150);
+  });
 });
+
+// A 320x180 black VP8 WebM (0.8 s, 998 bytes) generated once with ffmpeg. It is
+// inlined so the browser smoke test can cover real <video> playback without
+// committing a media file or requiring ffmpeg on CI.
+const TINY_WEBM_BASE64 =
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAO2EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggE1TbuMU6uEHFO7a1OsggOg7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjMuMTYuMTAwV0GNTGF2ZjYzLjE2LjEwMESJiECJAAAAAAAAFlSua9iuAQAAAAAAAE/XgQFzxYggFNh2eDPN35yBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAP5QKrgkbCCAUC6gbSagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/xzc6BjwIBnyJpFo4dFTkNPREVSRIeNTGF2ZjYzLjE2LjEwMHNz1mPAi2PFiCAU2HZ4M83fZ8ihRaOHRU5DT0RFUkSHlExhdmM2My4yNC4xMDAgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMC44MDAwMDAwMDAAH0O2dUHk54EAo0CKgQAAgPAOAJ0BKkABtAAARwiFhYiFhIgCAgAGFgT3BoFkn2vbmyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eycuAP7/q1CAo52BAEMAsQIABhDYABgAGFgv9AAIgAQzX61yT5WAAKOdgQCFALECAAYQEAAYABhYL/QACIAEM1+tck+VgACjnYEAyACxAgAGEBAAGAAYWC/0AAiABDNfrXJPlYAAo52BAQsAsQIABhAQABgAGFgv9AAIgAQzX61yT5WAAKOdgQFNALECAAYQEAAYABhYL/QACIAEM1+tck+VgACjnYEBkACxAgAGEBAAGAAYWC/0AAiABDNfrXJPlYAAo5yBAdMAkQIABhAQFGAAYWC/0AAiABDNfrXJPlYAo52BAhUAsQIABhAQABgAGFgv9AAIgAQzX61yT5WAAKOdgQJYALECAAYQEAAYABhYL/QACIAEM1+tck+VgACjnYECmwCxAgAGEBAAGAAYWC/0AAiABDNfrXJPlYAAo52BAt0AsQIABhAQABgAGFgv9AAIgAQzX61yT5WAABxTu2uRu4+zgQC3iveBAfGCAbbwgQM=';

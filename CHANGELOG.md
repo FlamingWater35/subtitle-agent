@@ -6,6 +6,27 @@ when a version section is missing.
 
 ## [Unreleased]
 
+### Fixed
+
+- Partial-frame inspection now maps `[x, y, width, height]` to FFmpeg's `w:h:x:y` crop
+  filter, clamps rectangles inside the source frame, and renders subtitles/coordinate
+  grids before cropping; the web adapter and agent tool validate the same normalized
+  contract.
+- Malformed ASS overrides such as `{an8}`/`{pos(205,175)}` and brace-wrapped `{N}` line
+  breaks are repaired on edit, import, embedded-track load, and draft restore, with a
+  sanitizer warning and repaired text in agent change summaries. Valid ASS is untouched.
+- Agent `batch_edit_subtitles` updates accept `rawText` as an alias for `text`, merge
+  flattened fields into the line patch, and reject empty/unchanged updates instead of
+  looping on silent no-ops.
+- The real-video preview now drives JASSUB manual rendering on seek, edits, and playback
+  frames, keeping the paused WebView2 preview in sync with the ASS document.
+- Desktop video playback now requests a CORS-clean stream and the JASSUB preview waits
+  for renderer readiness plus decoded video before manual rendering, avoiding tainted
+  `VideoFrame` errors and transient `_draw` failures on the localhost media server.
+- JASSUB now loads bundled static Noto Sans SC / KR subset fonts as the default fallback
+  when subtitles contain CJK, kana, or Hangul, so Chinese/Japanese/Korean lines render
+  as glyphs instead of tofu boxes even when the ASS style names a Latin-only font.
+
 ## [1.0.0] - 2026-12-14
 
 ### Added

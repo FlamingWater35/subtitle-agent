@@ -352,9 +352,17 @@ export function commitOperations(
 ): SubmitResult & { inverse: SubtitleOperation[]; errors: OperationError[] } {
   const result = applyOperations(document, operations);
   const sanitized = sanitizeDocument(result.document, { mode: result.document.format });
+  // Report the text that was actually stored after sanitization, so agent
+  // summaries and before/after cards never show repaired tags in their old form.
+  const storedById = new Map(sanitized.document.events.map((event) => [event.id, event]));
+  const changes = result.changes.map((change) =>
+    change.after
+      ? { ...change, after: storedById.get(change.id) ?? change.after }
+      : change,
+  );
   return {
     document: sanitized.document,
-    changes: result.changes,
+    changes,
     inverse: result.inverse,
     errors: result.errors,
     issues: sanitized.issues,

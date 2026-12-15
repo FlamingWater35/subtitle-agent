@@ -12,6 +12,7 @@ import type {
 import type { MediaMetadata } from '@subtitle-agent/core-domain';
 import { newId } from '@subtitle-agent/core-domain';
 import { guessMime, type WebFileRegistry } from './filesystem.js';
+import { sourceCropRect, type SourceRect } from './frame-geometry.js';
 import {
   isLikelyWebPlayable,
   WebRemuxer,
@@ -66,11 +67,15 @@ function canvasToJpeg(canvas: HTMLCanvasElement, quality = 0.82): string {
 
 function drawCoordinateGrid(
   ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
+  outputWidth: number,
+  outputHeight: number,
+  source: { rect: SourceRect; sourceWidth: number; sourceHeight: number },
   playResX: number,
   playResY: number,
 ): void {
+  const { rect, sourceWidth, sourceHeight } = source;
+  const toOutputX = (x: number) => ((x - rect.x) / rect.width) * outputWidth;
+  const toOutputY = (y: number) => ((y - rect.y) / rect.height) * outputHeight;
   ctx.save();
   ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
   ctx.fillStyle = 'rgba(11, 13, 16, 0.7)';
@@ -78,28 +83,35 @@ function drawCoordinateGrid(
   ctx.font = '600 11px ui-monospace, monospace';
   ctx.textBaseline = 'top';
   for (let i = 1; i < 10; i += 1) {
-    const x = Math.round((width * i) / 10);
-    const y = Math.round((height * i) / 10);
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
-    const labelX = `${Math.round((playResX * i) / 10)}`;
-    const labelY = `${Math.round((playResY * i) / 10)}`;
-    const xText = labelX;
-    const yText = labelY;
-    const xWidth = ctx.measureText(xText).width;
-    ctx.fillRect(x + 2, 4, xWidth + 6, 15);
-    ctx.fillStyle = '#FACC15';
-    ctx.fillText(xText, x + 5, 6);
-    ctx.fillStyle = 'rgba(11, 13, 16, 0.7)';
-    ctx.fillRect(4, y + 2, ctx.measureText(yText).width + 6, 15);
-    ctx.fillStyle = '#FACC15';
-    ctx.fillText(yText, 7, y + 4);
+    // Grid lines live in source space so a cropped inspection keeps the same
+    // PlayRes coordinates as the full frame; only lines inside the crop show.
+    const sourceX = (sourceWidth * i) / 10;
+    if (sourceX >= rect.x && sourceX <= rect.x + rect.width) {
+      const x = Math.round(toOutputX(sourceX));
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, outputHeight);
+      ctx.stroke();
+      const label = `${Math.round((playResX * i) / 10)}`;
+      const labelWidth = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(11, 13, 16, 0.7)';
+      ctx.fillRect(x + 2, 4, labelWidth + 6, 15);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillText(label, x + 5, 6);
+    }
+    const sourceY = (sourceHeight * i) / 10;
+    if (sourceY >= rect.y && sourceY <= rect.y + rect.height) {
+      const y = Math.round(toOutputY(sourceY));
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(outputWidth, y);
+      ctx.stroke();
+      const label = `${Math.round((playResY * i) / 10)}`;
+      ctx.fillStyle = 'rgba(11, 13, 16, 0.7)';
+      ctx.fillRect(4, y + 2, ctx.measureText(label).width + 6, 15);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillText(label, 7, y + 4);
+    }
   }
   ctx.restore();
 }
@@ -316,21 +328,27 @@ export class WebMediaEngine implements MediaEnginePort {
           else requestAnimationFrame(() => resolve());
         });
 
-        const crop = request.cropNorm;
-        const sourceX = crop ? Math.round(video.videoWidth * crop[0]) : 0;
-        const sourceY = crop ? Math.round(video.videoHeight * crop[1]) : 0;
-        const sourceW = crop ? Math.round(video.videoWidth * crop[2]) : video.videoWidth;
-        const sourceH = crop ? Math.round(video.videoHeight * crop[3]) : video.videoHeight;
-        const targetWidth = Math.max(1, Math.min(request.width ?? DEFAULT_FRAME_WIDTH, sourceW));
-        const targetHeight = Math.max(1, Math.round((sourceH / sourceW) * targetWidth));
+        const rect = sourceCropRect(request.cropNorm, video.videoWidth, video.videoHeight);
+        const targetWidth = Math.max(1, Math.min(request.width ?? DEFAULT_FRAME_WIDTH, rect.width));
+        const targetHeight = Math.max(
+          1,
+          Math.min(rect.height, Math.round((rect.height / rect.width) * targetWidth)),
+        );
         const canvas = document.createElement('canvas');
         canvas.width = targetWidth;
         canvas.height = targetHeight;
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Canvas 2D is unavailable.');
-        ctx.drawImage(video, sourceX, sourceY, sourceW, sourceH, 0, 0, targetWidth, targetHeight);
+        ctx.drawImage(video, rect.x, rect.y, rect.width, rect.height, 0, 0, targetWidth, targetHeight);
         if (request.showCoordinateGrid) {
-          drawCoordinateGrid(ctx, targetWidth, targetHeight, 1920, 1080);
+          drawCoordinateGrid(
+            ctx,
+            targetWidth,
+            targetHeight,
+            { rect, sourceWidth: video.videoWidth, sourceHeight: video.videoHeight },
+            request.playResX ?? video.videoWidth,
+            request.playResY ?? video.videoHeight,
+          );
         }
         drawTimestampBadge(ctx, formatTimestamp(timestampMs), 8, targetHeight - 30);
         output.push({
@@ -468,24 +486,48 @@ export class WebMediaEngine implements MediaEnginePort {
   }
 
   async sampleColor(file: FileRef, timestampMs: number, x: number, y: number): Promise<FrameProbeResult> {
-    const frames = await this.extractFrames({ file, timestampsMs: [timestampMs], width: 1280 });
-    const frame = frames[0];
-    if (!frame) throw new Error('Could not extract a frame for color sampling.');
-    const image = await loadImage(frame.dataUrl);
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('Canvas 2D is unavailable.');
-    ctx.drawImage(image, 0, 0);
-    const sampleX = Math.max(0, Math.min(canvas.width - 1, Math.round((x / 1920) * canvas.width)));
-    const sampleY = Math.max(0, Math.min(canvas.height - 1, Math.round((y / 1080) * canvas.height)));
-    const pixel = ctx.getImageData(sampleX, sampleY, 1, 1).data;
-    const hex = `#${[pixel[0]!, pixel[1]!, pixel[2]!]
-      .map((value) => value.toString(16).padStart(2, '0'))
-      .join('')
-      .toUpperCase()}`;
-    return { timestampMs, colorHex: hex, width: image.width, height: image.height };
+    const media = await this.effectiveFile(file);
+    const objectUrl = URL.createObjectURL(media);
+    let video: HTMLVideoElement | null = null;
+    try {
+      video = await loadVideo(objectUrl);
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const clamped = Math.max(
+        0,
+        Math.min(duration > 0 ? duration - 0.02 : timestampMs / 1000, timestampMs / 1000),
+      );
+      video.currentTime = clamped;
+      await waitForEvent(video, 'seeked');
+      const sourceWidth = video.videoWidth;
+      const sourceHeight = video.videoHeight;
+      if (sourceWidth <= 0 || sourceHeight <= 0) {
+        throw new Error('Could not read the video dimensions for color sampling.');
+      }
+      // Match the desktop command's coordinate space: x and y are source pixels.
+      // Draw at a bounded size but map from the source dimensions, not a fixed 1080p.
+      const scale = Math.min(1, 1280 / sourceWidth);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(sourceWidth * scale));
+      canvas.height = Math.max(1, Math.round(sourceHeight * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Canvas 2D is unavailable.');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const sampleX = Math.max(0, Math.min(canvas.width - 1, Math.round((x / sourceWidth) * canvas.width)));
+      const sampleY = Math.max(0, Math.min(canvas.height - 1, Math.round((y / sourceHeight) * canvas.height)));
+      const pixel = ctx.getImageData(sampleX, sampleY, 1, 1).data;
+      const hex = `#${[pixel[0]!, pixel[1]!, pixel[2]!]
+        .map((value) => value.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase()}`;
+      return { timestampMs, colorHex: hex, width: sourceWidth, height: sourceHeight };
+    } finally {
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 }
 

@@ -576,6 +576,132 @@ describe('agent loop', () => {
   });
 });
 
+describe('frame inspection and sanitizer feedback', () => {
+  it('passes partial-frame crops and PlayRes to the media engine', async () => {
+    const { context } = createContext();
+    const extractFrames = vi.fn(async (request: Parameters<NonNullable<AgentToolContext['mediaEngine']>['extractFrames']>[0]) =>
+      request.timestampsMs.map((timestampMs) => ({
+        timestampMs,
+        dataUrl: 'data:image/jpeg;base64,AAAA',
+        width: 960,
+        height: 270,
+        label: '#1',
+      })),
+    );
+    const sampleColor = vi.fn(async (_file: unknown, timestampMs: number) => ({
+      timestampMs,
+      colorHex: '#123456',
+      width: 1920,
+      height: 1080,
+    }));
+    const tool = getToolsForMode('ass', false).find((candidate) => candidate.name === 'inspect_frame')!;
+    const input = tool.schema.parse({
+      timestamp_ms: 1333,
+      crop_norm: [0.25, 0.5, 0.5, 0.25],
+      show_coord_grid: true,
+      sample_color_at: [480.4, 540.6],
+    });
+    const result = await tool.execute(input, {
+      ...context,
+      mediaEngine: { ...context.mediaEngine!, extractFrames, sampleColor },
+    });
+    expect(extractFrames).toHaveBeenCalledWith(
+      expect.objectContaining({
+        timestampsMs: [1333],
+        cropNorm: [0.25, 0.5, 0.5, 0.25],
+        showCoordinateGrid: true,
+        playResX: 1920,
+        playResY: 1080,
+        renderSubtitles: false,
+      }),
+    );
+    expect(sampleColor).toHaveBeenCalledWith(expect.anything(), 1333, 480, 541);
+    expect(result.content).toContain('Partial crop');
+    expect(result.content).toContain('#123456');
+    expect(result.meta).toMatchObject({
+      width: 960,
+      height: 270,
+      cropNorm: [0.25, 0.5, 0.5, 0.25],
+      sampledColor: '#123456',
+    });
+  });
+
+  it('rejects crop rectangles that leave the frame or have zero size', () => {
+    const tool = getToolsForMode('ass', false).find((candidate) => candidate.name === 'inspect_frame')!;
+    expect(() => tool.schema.parse({ timestamp_ms: 0, crop_norm: [0.8, 0, 0.5, 0.5] })).toThrow();
+    expect(() => tool.schema.parse({ timestamp_ms: 0, crop_norm: [0, 0.8, 0.5, 0.5] })).toThrow();
+    expect(() => tool.schema.parse({ timestamp_ms: 0, crop_norm: [0, 0, 0, 0.5] })).toThrow();
+    expect(() => tool.schema.parse({ timestamp_ms: 0, crop_norm: [-0.1, 0, 0.5, 0.5] })).toThrow();
+  });
+
+  it('reports sanitizer repairs back to the model after a batch edit', async () => {
+    const { context, getDocument } = createContext();
+    const target = getDocument().events[0]!;
+    const tool = getToolsForMode('ass', false).find(
+      (candidate) => candidate.name === 'batch_edit_subtitles',
+    )!;
+    const input = tool.schema.parse({
+      reason: 'Fix the title line',
+      ops: [
+        {
+          op: 'update',
+          id: target.id,
+          line: { text: '{an8}{pos(205,175)}{fad(300,250)}清{N}风' },
+        },
+      ],
+    });
+    const result = await tool.execute(input, context);
+    expect(getDocument().events[0]?.rawText).toBe(
+      '{\\an8}{\\pos(205,175)}{\\fad(300,250)}清\\N风',
+    );
+    expect(result.content).toContain('Sanitizer:');
+    expect(result.content).toContain('malformed ASS override');
+    expect(result.content).not.toContain('{an8}{pos');
+  });
+
+  it('accepts update fields placed beside line and rejects empty no-op updates', async () => {
+    const { context, getDocument } = createContext();
+    const target = getDocument().events[0]!;
+    const tool = getToolsForMode('ass', false).find(
+      (candidate) => candidate.name === 'batch_edit_subtitles',
+    )!;
+    const flatInput = tool.schema.parse({
+      reason: 'Use a flattened update shape',
+      ops: [{ op: 'update', id: target.id, text: 'Flattened update text', startMs: 1000 }],
+    });
+    await tool.execute(flatInput, context);
+    expect(getDocument().events[0]?.rawText).toBe('Flattened update text');
+    expect(getDocument().events[0]?.startMs).toBe(1000);
+
+    const aliasInput = tool.schema.parse({
+      reason: 'Use the rawText alias',
+      ops: [{ op: 'update', id: target.id, line: { rawText: 'Alias update text' } }],
+    });
+    await tool.execute(aliasInput, context);
+    expect(getDocument().events[0]?.rawText).toBe('Alias update text');
+
+    expect(() =>
+      tool.schema.parse({
+        reason: 'Use an unknown key',
+        ops: [{ op: 'update', id: target.id, line: { unknownField: 'x' } }],
+      }),
+    ).toThrow();
+
+    const emptyInput = tool.schema.parse({
+      reason: 'Try an empty update',
+      ops: [{ op: 'update', id: target.id }],
+    });
+    await expect(tool.execute(emptyInput, context)).rejects.toThrow(/has no fields to change/);
+
+    const sameInput = tool.schema.parse({
+      reason: 'Try an unchanged update',
+      ops: [{ op: 'update', id: target.id, line: { text: 'Alias update text' } }],
+    });
+    await expect(tool.execute(sameInput, context)).rejects.toThrow(/does not change any value/);
+    expect(getDocument().events[0]?.rawText).toBe('Alias update text');
+  });
+});
+
 describe('compaction and frame planning', () => {
   it('keeps recent messages and strips old images', () => {
     const messages: ChatMessage[] = [

@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   EditHistory,
   applyOperations,
@@ -67,6 +67,22 @@ describe('operation engine', () => {
     expect(result.document.events[0]?.rawText).toBe('open { broken}');
     expect(result.document.events[0]?.style).toBe('Default');
     expect(result.issues.length).toBeGreaterThan(0);
+  });
+
+  it('reports sanitized text in committed change summaries', () => {
+    const doc = createDemoSubtitleDocument();
+    const target = doc.events[0]!;
+    const result = commitOperations(doc, [
+      {
+        type: 'update',
+        id: target.id,
+        patch: { rawText: '{an8}{pos(205,175)}{fad(300,250)}清{N}风' },
+      },
+    ]);
+    const repaired = '{\\an8}{\\pos(205,175)}{\\fad(300,250)}清\\N风';
+    expect(result.document.events[0]?.rawText).toBe(repaired);
+    expect(result.changes[0]?.after?.rawText).toBe(repaired);
+    expect(result.issues.some((issue) => issue.code === 'sanitize.malformed-override')).toBe(true);
   });
 });
 

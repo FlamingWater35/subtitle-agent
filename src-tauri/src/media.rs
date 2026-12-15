@@ -453,31 +453,41 @@ pub fn media_probe(state: State<'_, AppState>, r#ref: String) -> Result<MediaMet
     })
 }
 
+/// Builds the FFmpeg crop filter for a normalized `[x, y, width, height]` rectangle.
+///
+/// FFmpeg's crop option order is `w:h:x:y`, while the public port uses
+/// `[x, y, w, h]`. Keeping this translation in one helper prevents the two from
+/// being mixed up, and clamping keeps an out-of-range model request from turning
+/// into a zero-sized or oversized crop that aborts the frame extraction.
+fn crop_filter(crop_norm: Option<[f64; 4]>) -> anyhow::Result<Option<String>> {
+    let Some(crop) = crop_norm else {
+        return Ok(None);
+    };
+    if crop.iter().any(|value| !value.is_finite()) {
+        anyhow::bail!("crop_norm must contain four finite numbers [x, y, width, height].");
+    }
+    let [x, y, width, height] = crop;
+    if width <= 0.0 || height <= 0.0 {
+        anyhow::bail!("crop_norm width and height must be greater than zero.");
+    }
+    let width = width.clamp(0.001, 1.0);
+    let height = height.clamp(0.001, 1.0);
+    let x = x.clamp(0.0, 1.0 - width);
+    let y = y.clamp(0.0, 1.0 - height);
+    Ok(Some(format!(
+        "crop=w=iw*{width:.6}:h=ih*{height:.6}:x=iw*{x:.6}:y=ih*{y:.6}"
+    )))
+}
+
 fn subtitle_filter(
     request: &FrameRequest,
     work_dir: &Path,
 ) -> anyhow::Result<(String, Option<PathBuf>)> {
     let mut filters = Vec::new();
-    if let Some(crop) = request.crop_norm {
-        let x = crop[0].clamp(0.0, 1.0);
-        let y = crop[1].clamp(0.0, 1.0);
-        let width = crop[2].clamp(0.001, 1.0);
-        let height = crop[3].clamp(0.001, 1.0);
-        filters.push(format!(
-            "crop=iw*{x:.6}:ih*{y:.6}:iw*{width:.6}:ih*{height:.6}"
-        ));
-    }
-    if let (Some(width), Some(height)) = (request.width, request.height) {
-        if width > 0 && height > 0 {
-            filters.push(format!(
-                "scale={width}:{height}:force_original_aspect_ratio=decrease"
-            ));
-        }
-    }
-    if request.show_coordinate_grid {
-        filters.push("drawgrid=w=iw/10:h=ih/10:t=1:c=yellow@0.5".to_string());
-    }
     let mut ass_path = None;
+    // Render subtitles and the coordinate grid in source (PlayRes) space first,
+    // then crop and scale. That way a cropped verification frame shows exactly
+    // what the full composited frame shows in that region.
     if request.render_subtitles {
         if let Some(ass) = &request.ass_text {
             let path = work_dir.join(format!("burn-{}.ass", uuid::Uuid::new_v4()));
@@ -509,6 +519,19 @@ fn subtitle_filter(
             }
             filters.push(value);
             ass_path = Some(path);
+        }
+    }
+    if request.show_coordinate_grid {
+        filters.push("drawgrid=w=iw/10:h=ih/10:t=1:c=yellow@0.5".to_string());
+    }
+    if let Some(crop) = crop_filter(request.crop_norm)? {
+        filters.push(crop);
+    }
+    if let (Some(width), Some(height)) = (request.width, request.height) {
+        if width > 0 && height > 0 {
+            filters.push(format!(
+                "scale={width}:{height}:force_original_aspect_ratio=decrease"
+            ));
         }
     }
     Ok((filters.join(","), ass_path))
@@ -902,7 +925,10 @@ fn write_temp(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::webview_playable;
+    use super::{
+        command_for, crop_filter, extract_single, ffmpeg, subtitle_filter, webview_playable,
+        FrameRequest,
+    };
 
     #[test]
     fn webview_accepts_only_web_safe_codecs() {
@@ -919,5 +945,156 @@ mod tests {
         assert!(!webview_playable("mp4", "h264", "ac3", "yuv420p"));
         assert!(!webview_playable("mp4", "h264", "aac", "yuv420p10le"));
         assert!(!webview_playable("avi", "mpeg4", "mp3", "yuv420p"));
+    }
+
+    #[test]
+    fn crop_filter_maps_normalized_rect_to_ffmpeg_width_height_x_y() {
+        let filter = crop_filter(Some([0.25, 0.5, 0.5, 0.25]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            filter,
+            "crop=w=iw*0.500000:h=ih*0.250000:x=iw*0.250000:y=ih*0.500000"
+        );
+    }
+
+    #[test]
+    fn crop_filter_clamps_rectangles_inside_the_frame() {
+        let filter = crop_filter(Some([0.9, 0.9, 0.5, 0.5]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            filter,
+            "crop=w=iw*0.500000:h=ih*0.500000:x=iw*0.500000:y=ih*0.500000"
+        );
+
+        let filter = crop_filter(Some([-0.2, -1.0, 1.0, 2.0]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            filter,
+            "crop=w=iw*1.000000:h=ih*1.000000:x=iw*0.000000:y=ih*0.000000"
+        );
+    }
+
+    #[test]
+    fn crop_filter_rejects_empty_or_non_finite_rectangles() {
+        assert!(crop_filter(Some([0.0, 0.0, 0.0, 0.5])).is_err());
+        assert!(crop_filter(Some([0.0, 0.0, 0.5, -0.1])).is_err());
+        assert!(crop_filter(Some([f64::NAN, 0.0, 0.5, 0.5])).is_err());
+        assert_eq!(crop_filter(None).unwrap(), None);
+    }
+
+    #[test]
+    fn subtitle_filter_draws_and_renders_before_crop_and_scale() {
+        let request = FrameRequest {
+            r#ref: "test".into(),
+            timestamps_ms: vec![0.0],
+            width: Some(640),
+            height: Some(360),
+            crop_norm: Some([0.25, 0.25, 0.5, 0.25]),
+            show_coordinate_grid: true,
+            render_subtitles: true,
+            ass_text: Some("[Script Info]\n".into()),
+            fonts_dir: None,
+        };
+        let work = std::env::temp_dir().join(format!("subtitle-agent-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&work).unwrap();
+        let (filters, ass_path) = subtitle_filter(&request, &work).unwrap();
+        assert!(ass_path.is_some());
+        let ass_index = filters.find("ass=").unwrap();
+        let grid_index = filters.find("drawgrid=").unwrap();
+        let crop_index = filters.find("crop=").unwrap();
+        let scale_index = filters.find("scale=").unwrap();
+        assert!(ass_index < grid_index && grid_index < crop_index && crop_index < scale_index);
+        assert!(filters.contains("crop=w=iw*0.500000:h=ih*0.250000:x=iw*0.250000:y=ih*0.250000"));
+        if let Some(path) = ass_path {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_dir(work);
+    }
+
+    #[test]
+    fn extract_single_crops_and_scales_real_frames() {
+        // Opt in by pointing FFMPEG_PATH/FFPROBE_PATH at a real engine. CI without
+        // the sidecar still exercises the pure filter tests above.
+        let Some(ffmpeg_path) = std::env::var_os("FFMPEG_PATH") else {
+            eprintln!("skipped: set FFMPEG_PATH and FFPROBE_PATH to run real frame extraction");
+            return;
+        };
+        if !std::path::Path::new(&ffmpeg_path).is_file() {
+            eprintln!("skipped: FFMPEG_PATH is not a file");
+            return;
+        }
+        let work = std::env::temp_dir().join(format!(
+            "subtitle-agent-crop-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&work).unwrap();
+        let source = work.join("source.mp4");
+        let status = command_for(&ffmpeg())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1280x720:rate=25:duration=2",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "mpeg4",
+                "-q:v",
+                "2",
+                "-y",
+            ])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success(), "could not generate a test video");
+
+        // The normalized rect [x, y, width, height] must become w:h:x:y. This is
+        // the shape from the original failure: width derived from x, height from y.
+        let crop = crop_filter(Some([0.25, 0.25, 0.5, 0.5]))
+            .unwrap()
+            .unwrap();
+        let (_, width, height) = extract_single(&source, 500.0, &crop, &work).unwrap();
+        assert_eq!((width, height), (640, 360));
+
+        let (clamped, clamped_width, clamped_height) = extract_single(
+            &source,
+            500.0,
+            &crop_filter(Some([0.9, 0.9, 0.5, 0.5]))
+                .unwrap()
+                .unwrap(),
+            &work,
+        )
+        .unwrap();
+        assert!(!clamped.is_empty());
+        assert_eq!((clamped_width, clamped_height), (640, 360));
+
+        let request = FrameRequest {
+            r#ref: "source".into(),
+            timestamps_ms: vec![500.0],
+            width: Some(320),
+            height: Some(180),
+            crop_norm: Some([0.25, 0.25, 0.5, 0.5]),
+            show_coordinate_grid: true,
+            render_subtitles: true,
+            ass_text: Some(
+                "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,30,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,TEST\\NFRAME\n"
+                    .into(),
+            ),
+            fonts_dir: None,
+        };
+        let (filters, ass_path) = subtitle_filter(&request, &work).unwrap();
+        let (_, scaled_width, scaled_height) = extract_single(&source, 500.0, &filters, &work)
+            .expect("rendered, gridded, cropped frame should extract");
+        assert_eq!((scaled_width, scaled_height), (320, 180));
+        if let Some(path) = ass_path {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_dir_all(work);
     }
 }

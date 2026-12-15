@@ -271,6 +271,7 @@ export function PlayerStage() {
             ref={videoRef}
             className="stage__video"
             src={playbackUrl}
+            crossOrigin="anonymous"
             playsInline
             preload="metadata"
             onSeeked={() => {

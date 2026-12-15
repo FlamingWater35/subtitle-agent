@@ -112,17 +112,41 @@ const batchEditSchema = z.object({
       z.discriminatedUnion('op', [
         z.object({
           op: z.literal('insert'),
-          line: z.object(timelineFields),
-        }),
+          line: z.object(timelineFields).strict(),
+        }).strict(),
         z.object({
           op: z.literal('update'),
           id,
-          line: z.object(timelineFields).partial(),
-        }),
+          line: z
+            .object({
+              ...timelineFields,
+              rawText: z
+                .string()
+                .min(1)
+                .max(20_000)
+                .optional()
+                .describe('Alias for text; useful when updating the raw ASS string.'),
+            })
+            .partial()
+            .strict()
+            .optional(),
+          // Compatibility aliases: some providers put updated fields next to
+          // `line` instead of inside it. Merge them into the line patch so a
+          // structurally reasonable edit is not silently dropped as a no-op.
+          startMs: ms.optional(),
+          endMs: ms.optional(),
+          text: z.string().min(1).max(20_000).optional(),
+          rawText: z.string().min(1).max(20_000).optional(),
+          style: z.string().optional(),
+          layer: z.number().int().min(0).max(100).optional(),
+          actor: z.string().max(200).optional(),
+          category: z.enum(['dialogue', 'sign', 'karaoke', 'note']).optional(),
+          isComment: z.boolean().optional(),
+        }).strict(),
         z.object({
           op: z.literal('delete'),
           id,
-        }),
+        }).strict(),
       ]),
     )
     .min(1)
@@ -248,7 +272,7 @@ const querySubtitlesTool: AgentToolDefinition<z.infer<typeof querySubtitlesSchem
 const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
   name: 'batch_edit_subtitles',
   description:
-    'Atomically insert, update, or delete subtitle lines. Prefer small purposeful batches (<= 30). Times are integer milliseconds. Text is lossless: include ASS override tags when typesetting. The batch is sanitized and can be reverted as one undo step.',
+    'Atomically insert, update, or delete subtitle lines. Prefer small purposeful batches (<= 30). Times are integer milliseconds. Text is lossless. In ASS mode, override tags must sit in a brace block and start with a backslash, for example {\\an8\\pos(205,175)\\fad(300,250)}清\\N风; {an8}, {pos(...)}, and {N} are NOT valid overrides or line breaks. Prefer apply_ass_typesetting for positioning and effects. Update shape: {"op":"update","id":"...","line":{"startMs":480,"endMs":1450,"text":"{\\\\an8\\\\pos(205,175)\\\\fad(300,250)}清\\\\N风"}} (text is the canonical key; rawText is accepted as an alias). Put every changed field inside "line"; include timing and text in the same op. The batch is sanitized and can be reverted as one undo step.',
   mode: 'all',
   schema: batchEditSchema,
   async execute(input, ctx) {
@@ -271,17 +295,58 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
       } else if (op.op === 'update') {
         const existing = doc.events.find((event) => event.id === op.id);
         if (!existing) throw new Error(`Line id "${op.id}" was not found. Query current ids first.`);
-        const patch: Partial<typeof existing> = { lastModifiedBy: 'agent' };
-        if (op.line.startMs !== undefined) patch.startMs = op.line.startMs;
-        if (op.line.endMs !== undefined) patch.endMs = op.line.endMs;
-        if (op.line.text !== undefined) {
-          patch.rawText = ctx.mode === 'ass' ? op.line.text : srtInlineToAss(op.line.text);
+        const fields: {
+          startMs?: number;
+          endMs?: number;
+          text?: string;
+          rawText?: string;
+          style?: string;
+          layer?: number;
+          actor?: string;
+          category?: 'dialogue' | 'sign' | 'karaoke' | 'note';
+          isComment?: boolean;
+        } = { ...(op.line ?? {}) };
+        if (op.startMs !== undefined) fields.startMs = op.startMs;
+        if (op.endMs !== undefined) fields.endMs = op.endMs;
+        if (op.text !== undefined) fields.text = op.text;
+        if (op.rawText !== undefined) fields.rawText = op.rawText;
+        if (op.style !== undefined) fields.style = op.style;
+        if (op.layer !== undefined) fields.layer = op.layer;
+        if (op.actor !== undefined) fields.actor = op.actor;
+        if (op.category !== undefined) fields.category = op.category;
+        if (op.isComment !== undefined) fields.isComment = op.isComment;
+        const hasAnyField = Object.values(fields).some((value) => value !== undefined);
+        if (!hasAnyField) {
+          throw new Error(
+            `Update for line #${existing.index + 1} (${op.id}) has no fields to change. Put the changes inside "line", for example {"op":"update","id":"${op.id}","line":{"startMs":480,"endMs":1450,"text":"..."}}. Include at least one of startMs, endMs, text, style, layer, actor, category, isComment.`,
+          );
         }
-        if (op.line.style !== undefined) patch.style = op.line.style;
-        if (op.line.layer !== undefined) patch.layer = op.line.layer;
-        if (op.line.actor !== undefined) patch.actor = op.line.actor;
-        if (op.line.category !== undefined) patch.category = op.line.category;
-        if (op.line.isComment !== undefined) patch.isComment = op.line.isComment;
+        const patch: Partial<typeof existing> = { lastModifiedBy: 'agent' };
+        if (fields.startMs !== undefined) patch.startMs = fields.startMs;
+        if (fields.endMs !== undefined) patch.endMs = fields.endMs;
+        const nextText = fields.text ?? fields.rawText;
+        if (nextText !== undefined) {
+          patch.rawText = ctx.mode === 'ass' ? nextText : srtInlineToAss(nextText);
+        }
+        if (fields.style !== undefined) patch.style = fields.style;
+        if (fields.layer !== undefined) patch.layer = fields.layer;
+        if (fields.actor !== undefined) patch.actor = fields.actor;
+        if (fields.category !== undefined) patch.category = fields.category;
+        if (fields.isComment !== undefined) patch.isComment = fields.isComment;
+        const changesAnything =
+          (patch.startMs !== undefined && patch.startMs !== existing.startMs) ||
+          (patch.endMs !== undefined && patch.endMs !== existing.endMs) ||
+          (patch.rawText !== undefined && patch.rawText !== existing.rawText) ||
+          (patch.style !== undefined && patch.style !== existing.style) ||
+          (patch.layer !== undefined && patch.layer !== existing.layer) ||
+          (patch.actor !== undefined && patch.actor !== existing.actor) ||
+          (patch.category !== undefined && patch.category !== existing.category) ||
+          (patch.isComment !== undefined && patch.isComment !== existing.isComment);
+        if (!changesAnything) {
+          throw new Error(
+            `Update for line #${existing.index + 1} (${op.id}) does not change any value. If you meant to edit text, include it inside "line": {"text":"..."}; do not send an empty update.`,
+          );
+        }
         operations.push({ type: 'update', id: op.id, patch });
       } else {
         if (!doc.events.some((event) => event.id === op.id)) {
@@ -303,8 +368,12 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
     if (!result.applied) {
       return { content: result.message, isError: true, meta: { changes: result.changes.length } };
     }
+    const warnings = result.issues
+      .slice(0, 5)
+      .map((issue) => `- ${issue.message}`)
+      .join('\n');
     return {
-      content: `${result.message}\n${summarizeChanges(result.changes)}`,
+      content: `${result.message}\n${summarizeChanges(result.changes)}${warnings ? `\nSanitizer:\n${warnings}` : ''}`,
       meta: { changes: result.changes.length, issues: result.issues.length },
     };
   },
@@ -478,41 +547,62 @@ const inspectFrameSchema = z.object({
   timestamp_ms: ms,
   render_subtitles: z.boolean().default(false),
   show_coord_grid: z.boolean().default(false),
-  crop_norm: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
-  sample_color_at: z.tuple([z.number(), z.number()]).optional(),
+  crop_norm: z
+    .tuple([
+      z.number().min(0).max(1),
+      z.number().min(0).max(1),
+      z.number().gt(0).max(1),
+      z.number().gt(0).max(1),
+    ])
+    .refine(([x, , width]) => x + width <= 1.000_001, {
+      message: 'crop_norm x + width must be <= 1.',
+    })
+    .refine(([, y, , height]) => y + height <= 1.000_001, {
+      message: 'crop_norm y + height must be <= 1.',
+    })
+    .optional(),
+  sample_color_at: z.tuple([z.number().min(0), z.number().min(0)]).optional(),
 });
 
 const inspectFrameTool: AgentToolDefinition<z.infer<typeof inspectFrameSchema>> = {
   name: 'inspect_frame',
   description:
-    'Return one high-resolution frame at an exact timestamp. Enable show_coord_grid to estimate \\pos coordinates. crop_norm is [x,y,w,h] in 0–1 source coordinates. sample_color_at samples the median color at a pixel.',
+    'Return one high-resolution frame at an exact timestamp. Optional crop_norm is [x, y, width, height] in 0–1 source coordinates for partial-frame inspection (for example [0.5, 0, 0.5, 0.5] is the top-right quadrant); the returned image contains only that region. Enable show_coord_grid to overlay a 10% grid in source/PlayRes coordinates. sample_color_at samples the color of one source pixel [x, y] in the full frame.',
   mode: 'all',
   schema: inspectFrameSchema,
   async execute(input, ctx) {
     const { engine, file } = requireMedia(ctx);
     const doc = ctx.getDocument();
+    const cropNorm = input.crop_norm as [number, number, number, number] | undefined;
     const frames: FrameImage[] = await engine.extractFrames({
       file,
       timestampsMs: [input.timestamp_ms],
-      cropNorm: input.crop_norm,
+      cropNorm,
       showCoordinateGrid: input.show_coord_grid,
+      playResX: doc.scriptInfo.playResX,
+      playResY: doc.scriptInfo.playResY,
       renderSubtitles: input.render_subtitles && ctx.mode === 'ass',
       assText: ctx.mode === 'ass' ? serializeAss(doc) : undefined,
     });
     const frame = frames[0];
     if (!frame) return { content: 'No frame could be extracted at that timestamp.', isError: true };
     let colorText = '';
+    let sampledColor: string | undefined;
     if (input.sample_color_at) {
       const sample = await engine.sampleColor(
         file,
         input.timestamp_ms,
-        input.sample_color_at[0],
-        input.sample_color_at[1],
+        Math.round(input.sample_color_at[0]),
+        Math.round(input.sample_color_at[1]),
       );
-      colorText = `\nSampled color at (${input.sample_color_at.join(', ')}): ${sample.colorHex}`;
+      sampledColor = sample.colorHex;
+      colorText = `\nSampled color at source pixel (${input.sample_color_at.join(', ')}): ${sample.colorHex}`;
     }
+    const cropText = cropNorm
+      ? ` Partial crop [x, y, width, height] = [${cropNorm.join(', ')}] of the source frame; only this region is shown.`
+      : '';
     return {
-      content: `Frame at ${formatClock(frame.timestampMs)} (${frame.width}×${frame.height})${input.show_coord_grid ? ' with a 10% PlayRes coordinate grid' : ''}.${colorText}`,
+      content: `Frame at ${formatClock(frame.timestampMs)} (${frame.width}×${frame.height})${cropText}${input.show_coord_grid ? ' with a 10% source coordinate grid' : ''}.${colorText}`,
       images: [
         {
           type: 'image',
@@ -521,7 +611,13 @@ const inspectFrameTool: AgentToolDefinition<z.infer<typeof inspectFrameSchema>> 
           alt: `Frame at ${formatClock(frame.timestampMs)}`,
         },
       ],
-      meta: { timestampMs: frame.timestampMs },
+      meta: {
+        timestampMs: frame.timestampMs,
+        width: frame.width,
+        height: frame.height,
+        cropNorm: cropNorm ?? null,
+        ...(sampledColor ? { sampledColor } : {}),
+      },
     };
   },
 };

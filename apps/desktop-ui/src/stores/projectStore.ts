@@ -13,6 +13,7 @@ import {
   parseAss,
   parseSrt,
   resolveOverlaps,
+  sanitizeDocument,
   toggleGlossaryLock as toggleGlossaryLockIn,
   upsertGlossaryEntries,
   type Checkpoint,
@@ -516,12 +517,16 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         const format = detectSubtitleFormat(file.name, text.text);
         if (!format) throw new Error('The file is neither SRT nor ASS. Choose a .srt, .ass, or .ssa file.');
         const parsed = format === 'ass' ? parseAss(text.text) : parseSrt(text.text);
-        const issues = [...parsed.issues];
+        const sanitized =
+          parsed.value.format === 'ass'
+            ? sanitizeDocument(parsed.value, { mode: 'ass' })
+            : null;
+        const issues = [...parsed.issues, ...(sanitized?.issues ?? [])];
         if (issues.some((issue) => issue.severity === 'error')) {
           throw new Error(issueSummary(issues) ?? 'The subtitle file could not be parsed.');
         }
         const state = get();
-        const document = parsed.value;
+        const document = sanitized?.document ?? parsed.value;
         history = new EditHistory();
         const checkpoint =
           state.document.events.length > 0
@@ -591,9 +596,15 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         }
         const parsed =
           extracted.format === 'ass' ? parseAss(extracted.text) : parseSrt(extracted.text);
-        if (parsed.issues.some((issue) => issue.severity === 'error')) {
-          throw new Error(issueSummary(parsed.issues) ?? 'The embedded subtitle track could not be parsed.');
+        const sanitized =
+          parsed.value.format === 'ass'
+            ? sanitizeDocument(parsed.value, { mode: 'ass' })
+            : null;
+        const issues = [...parsed.issues, ...(sanitized?.issues ?? [])];
+        if (issues.some((issue) => issue.severity === 'error')) {
+          throw new Error(issueSummary(issues) ?? 'The embedded subtitle track could not be parsed.');
         }
+        const document = sanitized?.document ?? parsed.value;
         const state = get();
         const checkpoint = makeCheckpoint(
           state.document,
@@ -608,7 +619,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           busyLabel: null,
           loaded: true,
           isDemo: false,
-          document: parsed.value,
+          document,
           subtitleName: `${base}-track-${streamIndex}.${extracted.format}`,
           embeddedSubtitleIndex: streamIndex,
           checkpoints: [checkpoint, ...state.checkpoints],
@@ -619,16 +630,16 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           ...resetHistory(get()),
         });
         usePlaybackStore.getState().setDuration(
-          Math.max(durationOf(parsed.value), state.media?.durationMs ?? 0),
+          Math.max(durationOf(document), state.media?.durationMs ?? 0),
         );
         scheduleDraft(get);
-        const warning = extracted.warnings[0] ?? parsed.issues[0]?.message;
+        const warning = extracted.warnings[0] ?? issues[0]?.message;
         toast(
           'Embedded track loaded',
-          `${parsed.value.events.length} lines · ${extracted.encoding}${warning ? ` · ${warning}` : ''}`,
+          `${document.events.length} lines · ${extracted.encoding}${warning ? ` · ${warning}` : ''}`,
           warning ? 'warning' : 'success',
         );
-        return { lineCount: parsed.value.events.length, format: extracted.format };
+        return { lineCount: document.events.length, format: extracted.format };
       } catch (error) {
         set({ busy: false, busyLabel: null });
         toast(
@@ -650,6 +661,9 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       releasePlayback = null;
       history = new EditHistory();
       const media = draft.media ? { ...draft.media, playbackUrl: '' } : null;
+      const document = sanitizeDocument(draft.document, {
+        mode: draft.document.format,
+      }).document;
       set({
         loaded: true,
         isDemo: false,
@@ -663,19 +677,19 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         mediaFile: null,
         embeddedSubtitleIndex: draft.embeddedSubtitleIndex ?? null,
         playbackUrl: '',
-        document: draft.document,
+        document,
         glossary: draft.glossary ?? [],
         checkpoints: [],
         sources: [],
         selectedIds: [],
-        activeId: draft.document.events[0]?.id ?? null,
+        activeId: document.events[0]?.id ?? null,
         touched: draft.touched ?? {},
         dirty: false,
         saveState: 'saved',
         lastSavedAt: draft.savedAt,
         ...resetHistory(get()),
       });
-      usePlaybackStore.getState().setDuration(media?.durationMs ?? durationOf(draft.document));
+      usePlaybackStore.getState().setDuration(media?.durationMs ?? durationOf(document));
       usePlaybackStore.getState().setWaveform(demoWaveform());
       usePlaybackStore.getState().seek(0);
       usePlaybackStore.getState().pause();
