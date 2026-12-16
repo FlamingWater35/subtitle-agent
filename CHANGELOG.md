@@ -6,6 +6,13 @@ when a version section is missing.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+- docs: simplify README (144addc)
+- feat(updater): add signed in-app updates (62b383a)
+- feat(release): automate changelog and Windows/Linux artifacts (1485a4c)
+- docs: document the 1.2.0 updater and release flow (13654f4)
+
 ## [1.1.0] - 2026-12-16
 
 ### Fixed
