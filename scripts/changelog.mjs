@@ -108,7 +108,7 @@ if (!section) {
   console.log(`Using the existing ${version} section in CHANGELOG.md.`);
 }
 
-const notes = `${section.trim()}\n\n### Downloads\n\nInstallers and portable archives are attached to this release.\n`;
+const notes = `${section.trim()}\n\n### Downloads\n\nInstallers and portable archives are attached to this release, along with\n\`SHA256SUMS.txt\`.\n`;
 writeFileSync(notesPath, notes);
 
 if (process.env.GITHUB_OUTPUT) {

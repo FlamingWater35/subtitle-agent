@@ -15,26 +15,19 @@ SUBTITLE_AGENT_LOG=/path/to/startup.log
 SUBTITLE_AGENT_DATA_DIR=/path/to/writable/data
 ```
 
-## Why the window is created in Rust setup
+## Window creation
 
-Tauri creates configured windows before the app's `.setup` hook. On Windows, Wry
-picks the WebView2 user-data folder from `app_local_data_dir`; if that directory
-is locked down, window creation fails with `Access is denied. (os error 5)` and
-the process exits before this app's logging hook runs.
-
-`tauri.conf.json` therefore marks the main window `"create": false`, and
-`lib.rs` builds it in setup with an explicit `.data_directory(...)` inside the
-resolved app-data folder. The same fallback chain (override → app data → temp)
-that protects RAG/project storage now protects WebView2 as well.
+The main window is declared normally in `tauri.conf.json`; Tauri creates it on
+startup. The host still logs setup milestones and resolves its app-data directory
+(override → app data → temp) for projects, RAG storage, fonts, and cached media.
 
 The HTTP plugin is built without its cookie jar and system-proxy features. Provider
 calls are stateless, and this keeps startup from depending on a writable cache
 directory. API keys still live in the OS keyring.
 
-## Reproduce a start under a restricted desktop
+## Start with an isolated data directory
 
-The current sandbox denies `%APPDATA%` and `%TEMP%` writes. The reproducible
-smoke test is:
+Set an explicit data directory and optional startup log when testing a clean profile:
 
 ```powershell
 $env:SUBTITLE_AGENT_DATA_DIR = "$PWD\.cache\desktop-data"
@@ -48,20 +41,11 @@ Then inspect `http://127.0.0.1:9223/json` and evaluate commands through
 sidecar, the MKV remux path, byte ranges, and the updater without relying on a
 human clicking through WebView2.
 
-## Development build exits 101 before the startup log
+## Development startup
 
-On this machine `npm run tauri:dev` can exit with code 101 before
-`startup: begin` is written, while the installed app starts normally. WebView2
-fails to create its environment when the debug executable lives under this
-workspace path. Build outside it:
-
-```powershell
-npm run dev:windows
-```
-
-The script sets `CARGO_TARGET_DIR=%LOCALAPPDATA%\subtitle-agent-target` and runs
-`tauri dev`. Tauri stages `ffmpeg`/`ffprobe` and `resources/ffmpeg` next to the
-debug binary in that directory, so the dev app has the same sidecars as before.
+`npm run tauri:dev` builds into the normal workspace target directory
+(`src-tauri/target`) and launches the configured Tauri window. No custom
+`CARGO_TARGET_DIR`, data-directory override, or Rust-side window builder is needed.
 
 ## Video turns black after seeking on Windows
 

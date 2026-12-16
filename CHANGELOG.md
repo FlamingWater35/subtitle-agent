@@ -6,6 +6,8 @@ when a version section is missing.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-16
+
 ### Fixed
 
 - Partial-frame inspection now maps `[x, y, width, height]` to FFmpeg's `w:h:x:y` crop
@@ -26,6 +28,13 @@ when a version section is missing.
 - JASSUB now loads bundled static Noto Sans SC / KR subset fonts as the default fallback
   when subtitles contain CJK, kana, or Hangul, so Chinese/Japanese/Korean lines render
   as glyphs instead of tofu boxes even when the ASS style names a Latin-only font.
+
+### Maintenance
+
+- Restored normal Tauri window creation and the workspace `src-tauri/target` build
+  directory; removed the `dev:windows` script and the `%LOCALAPPDATA%\subtitle-agent-target`
+  workaround.
+- Added the MIT license file and refreshed the README for the 1.1.0 release.
 
 ## [1.0.0] - 2026-12-14
 

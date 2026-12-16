@@ -48,7 +48,6 @@ npm run check            # typecheck + tests + production UI build
 npm run check:rust       # cargo check for the Tauri host
 npm run e2e              # Playwright (install browsers first if needed)
 npm run tauri:dev        # desktop app (requires Rust + Tauri prerequisites)
-npm run dev:windows      # tauri:dev with build output outside the workspace (WebView2 workaround)
 npm run tauri:build      # MSI/NSIS, AppImage/deb, or macOS bundle
 npm run package:portable # portable directory + zip for the current target
 npm run changelog -- --version=1.1.0  # changelog/release notes from commits
@@ -106,9 +105,9 @@ either a component test or an e2e assertion. Rust changes additionally require
   file is never overwritten, and agents may prepare an export plan but never write media.
 - Web media is processed in the tab. The ffmpeg.wasm core may be fetched from the pinned
   CDN or a same-origin copy; never upload source media to a relay or logging service.
-- The desktop window is created in Rust setup with an explicit WebView2 data directory.
-  Do not set `create: true` in `tauri.conf.json`; it reintroduces the silent startup
-  failure documented in `docs/DESKTOP_DEBUGGING.md`.
+- The desktop window uses Tauri's normal configuration in `tauri.conf.json` and builds
+  into the workspace `src-tauri/target`; do not reintroduce a custom dev target or
+  Rust-side window creation.
 
 ## Git and commits
 

@@ -53,7 +53,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPor
     host: {
       kind: 'web',
       platform: typeof navigator !== 'undefined' ? navigator.platform : 'browser',
-      version: '1.0.0-web',
+      version: '1.1.0-web',
       supportsNativeMedia: false,
       supportsBurnIn: false,
       supportsSystemFonts: false,

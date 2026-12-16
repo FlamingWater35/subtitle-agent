@@ -60,18 +60,6 @@ pub fn run() {
             logging::log(format!("setup: media server {}", server.base_url));
             let state = AppState::new(data_dir.clone(), registry, server)?;
             app.manage(state);
-            let window_config = app
-                .config()
-                .app
-                .windows
-                .first()
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("The main window is not configured."))?;
-            logging::log("setup: creating main window");
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
-                .data_directory(data_dir.join("webview"))
-                .build()?;
-            logging::log("setup: main window created");
             logging::log("setup: complete");
             Ok(())
         })
