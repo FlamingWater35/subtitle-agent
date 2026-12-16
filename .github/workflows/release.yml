@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix'
+        description: 'Release version without the v prefix (must match the checked-in version)'
         required: true
-        default: '1.1.0'
+        default: '1.2.0'
+      publish:
+        description: 'Publish the GitHub release after building (disable for a build-only run)'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -44,7 +49,7 @@ jobs:
       - name: Verify the checked-in version matches the release
         shell: bash
         run: |
-          node -e "const fs=require('fs'); const p=require('./package.json'); const t=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const c=fs.readFileSync('src-tauri/Cargo.toml','utf8'); if (p.version !== process.env.VERSION || t.version !== process.env.VERSION || !c.includes('version = \"'+process.env.VERSION+'\"')) { console.error('Release '+process.env.VERSION+' does not match package/tauri/Cargo versions'); process.exit(1); }"
+          node -e 'const fs=require("fs"); const p=require("./package.json"); const t=JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json","utf8")); const c=fs.readFileSync("src-tauri/Cargo.toml","utf8"); const v=process.env.VERSION; if (p.version !== v || t.version !== v || !c.includes("version = \""+v+"\"")) { console.error("Release "+v+" does not match package/tauri/Cargo versions"); process.exit(1); }'
         env:
           VERSION: ${{ steps.version.outputs.version }}
 
@@ -52,15 +57,37 @@ jobs:
         with:
           node-version: 24
 
-      - name: Generate changelog and release notes
-        run: node scripts/changelog.mjs --version="${{ steps.version.outputs.version }}"
+      - name: Generate changelog from commits
+        shell: bash
+        run: node scripts/changelog.mjs --version="$VERSION" --date="$(date -u +%F)"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Commit the new changelog entry to main
+        shell: bash
+        run: |
+          if [ -z "$(git status --porcelain -- CHANGELOG.md)" ]; then
+            echo "CHANGELOG.md already contains this release."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -m "docs(changelog): add v$VERSION"
+          git fetch origin main
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            git rebase origin/main
+          fi
+          git push origin HEAD:main
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: release-notes
+          name: release-meta
           path: |
-            release-notes.md
             CHANGELOG.md
+            release-changes.md
           if-no-files-found: error
 
   build:
@@ -71,15 +98,15 @@ jobs:
         include:
           - os: windows-latest
             artifact: windows
+            portable_label: windows-x64
           - os: ubuntu-22.04
             artifact: linux
-          - os: macos-14
-            artifact: macos-arm64
-          - os: macos-15-intel
-            artifact: macos-x64
+            portable_label: linux-x64
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -94,7 +121,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 rpm
 
       - run: npm ci
 
@@ -109,11 +136,17 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build desktop bundles
+      - name: Build desktop bundles and signed updater artifacts
         run: npm run tauri:build
 
       - name: Build portable directory and archive
-        run: npm run package:portable -- --version="$VERSION" --label="${{ matrix.artifact }}"
+        run: npm run package:portable -- --version="$VERSION" --label="${{ matrix.portable_label }}"
+
+      - name: List generated artifacts
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -type f -printf '%p\n' | sort
+          find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -printf '%p\n' | sort
 
       - uses: actions/upload-artifact@v4
         with:
@@ -121,43 +154,75 @@ jobs:
           path: |
             src-tauri/target/release/bundle/**
             dist/*.zip
+            dist/*.tar.gz
           if-no-files-found: error
 
   publish:
     needs: [prepare, build]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
+      REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
       - name: List release assets
-        run: find artifacts -maxdepth 3 -type f -printf '%p\n' | sort
+        shell: bash
+        run: find artifacts -maxdepth 5 -type f -printf '%p\n' | sort
+
+      - name: Generate release notes from CHANGELOG.md and built files
+        shell: bash
+        run: |
+          node scripts/release-notes.mjs \
+            --version="$VERSION" \
+            --tag="$TAG" \
+            --repo="$REPO" \
+            --assets-dir=artifacts \
+            --changes-file=artifacts/release-changes.md \
+            --out=release-notes.md
+
+      - name: Generate updater latest.json
+        shell: bash
+        run: |
+          node scripts/latest-json.mjs \
+            --version="$VERSION" \
+            --tag="$TAG" \
+            --repo="$REPO" \
+            --assets-dir=artifacts \
+            --changes-file=artifacts/release-changes.md \
+            --out=artifacts/latest.json
 
       - name: Generate SHA-256 checksums
         working-directory: artifacts
+        shell: bash
         run: |
-          find . -type f \( -iname '*.msi' -o -iname '*.exe' -o -iname '*.AppImage' -o -iname '*.deb' -o -iname '*.rpm' -o -iname '*.dmg' -o -iname '*.zip' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          find . -type f \( -iname '*.msi' -o -iname '*.exe' -o -iname '*.AppImage' -o -iname '*.deb' -o -iname '*.rpm' -o -iname '*.zip' -o -iname '*.tar.gz' -o -name 'latest.json' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
           name: Subtitle Agent ${{ env.VERSION }}
-          body_path: artifacts/release-notes.md
+          body_path: release-notes.md
           make_latest: true
-          fail_on_unmatched_files: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
           files: |
             artifacts/**/*.msi
             artifacts/**/*.exe
             artifacts/**/*.AppImage
             artifacts/**/*.deb
             artifacts/**/*.rpm
-            artifacts/**/*.dmg
             artifacts/**/*.zip
+            artifacts/**/*.tar.gz
+            artifacts/latest.json
             artifacts/CHANGELOG.md
             artifacts/SHA256SUMS.txt

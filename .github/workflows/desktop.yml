@@ -18,6 +18,9 @@ jobs:
           - os: macos-13
             artifact: macos-x64
     runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,7 +35,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 rpm
 
       - run: npm ci
 
@@ -50,6 +53,9 @@ jobs:
       - name: Build desktop bundles
         run: npm run tauri:build
 
+      - name: Build portable directory and archive
+        run: npm run package:portable
+
       - name: Build media-engine manifest for this platform
         shell: bash
         run: npm run ffmpeg:manifest -- --version=9.1 --base-url="https://github.com/${{ github.repository }}/releases/download/ffmpeg-9.1"
@@ -63,4 +69,6 @@ jobs:
             ffmpeg-manifest.json
             src-tauri/binaries/ffmpeg-*
             src-tauri/binaries/ffprobe-*
+            dist/*.zip
+            dist/*.tar.gz
           if-no-files-found: error

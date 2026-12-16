@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Packages the release executable, sidecars, resources, and launchers into one
 // portable directory, then zips it for release publication.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, readFileSync } from 'node:fs';
 import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -32,17 +32,17 @@ const macos = triple.includes('apple-darwin');
 const label =
   arg('label') ||
   (windows
-    ? 'windows'
+    ? 'windows-x64'
     : macos
       ? triple.startsWith('aarch64')
         ? 'macos-arm64'
         : 'macos-x64'
       : triple.startsWith('aarch64')
         ? 'linux-arm64'
-        : 'linux');
+        : 'linux-x64');
 const releaseDir = path.join(root, 'src-tauri', 'target', triple === hostTriple() ? '' : triple, 'release');
-const staging = path.join(root, 'dist', `Subtitle-Agent-${version}-${label}-portable`);
-const zipPath = `${staging}.zip`;
+const staging = path.join(root, 'dist', `Subtitle-Agent_${version}_${label}_portable`);
+const archivePath = windows ? `${staging}.zip` : `${staging}.tar.gz`;
 const binaryName = windows ? 'subtitle-agent.exe' : 'subtitle-agent';
 
 if (!existsSync(path.join(releaseDir, binaryName)) && !macos) {
@@ -71,6 +71,7 @@ if (macos) {
     `#!/bin/sh
 cd "$(dirname "$0")"
 export SUBTITLE_AGENT_DATA_DIR="$PWD/data"
+export SUBTITLE_AGENT_PORTABLE=1
 exec "$PWD/${appName}/Contents/MacOS/subtitle-agent" "$@"
 `,
     true,
@@ -87,7 +88,7 @@ exec "$PWD/${appName}/Contents/MacOS/subtitle-agent" "$@"
   if (windows) {
     await wrapper(
       'Start Subtitle Agent.cmd',
-      `@echo off\r\nset "SUBTITLE_AGENT_DATA_DIR=%~dp0data"\r\n"%~dp0subtitle-agent.exe" %*\r\n`,
+      `@echo off\r\nset "SUBTITLE_AGENT_DATA_DIR=%~dp0data"\r\nset "SUBTITLE_AGENT_PORTABLE=1"\r\n"%~dp0subtitle-agent.exe" %*\r\n`,
     );
   } else {
     await wrapper(
@@ -95,6 +96,7 @@ exec "$PWD/${appName}/Contents/MacOS/subtitle-agent" "$@"
       `#!/bin/sh
 cd "$(dirname "$0")"
 export SUBTITLE_AGENT_DATA_DIR="$PWD/data"
+export SUBTITLE_AGENT_PORTABLE=1
 exec ./subtitle-agent "$@"
 `,
       true,
@@ -112,6 +114,9 @@ ${windows ? '  Start Subtitle Agent.cmd' : macos ? '  Start Subtitle Agent.comma
 The launcher keeps projects, settings, logs, and cached media in ./data so this
 directory can move as a unit. The application still needs WebView2 (Windows) or
 WebKitGTK (Linux), matching the normal desktop requirements.
+
+This is the portable build, so in-place updates are disabled. Download newer
+releases manually from https://github.com/FlamingWater35/subtitle-agent/releases/latest.
 
 FFmpeg and FFprobe are bundled for local media processing. Their licenses are in
 resources/ffmpeg. Provider API keys are stored in the OS keyring, not in this folder.
@@ -142,26 +147,44 @@ function addDirectory(zip, directory, prefix = '') {
   });
 }
 
-if (!process.argv.includes('--dir-only')) {
-  console.log(`Zipping ${path.relative(root, staging)}…`);
-  const zip = new JSZip();
-  const folder = path.basename(staging);
-  const rootFolder = zip.folder(folder);
-  await addDirectory(rootFolder, staging);
-  await new Promise((resolve, reject) => {
-    zip
-      .generateNodeStream({
-        type: 'nodebuffer',
-        platform: 'UNIX',
-        compression: 'DEFLATE',
-        compressionOptions: { level: 1 },
-        streamFiles: true,
-      })
-      .on('error', reject)
-      .pipe(createWriteStream(zipPath))
-      .on('finish', resolve)
-      .on('error', reject);
-  });
+const dirOnly = process.argv.includes('--dir-only');
+if (!dirOnly) {
+  if (windows) {
+    console.log(`Zipping ${path.relative(root, staging)}…`);
+    const zip = new JSZip();
+    const folder = path.basename(staging);
+    const rootFolder = zip.folder(folder);
+    await addDirectory(rootFolder, staging);
+    await new Promise((resolve, reject) => {
+      zip
+        .generateNodeStream({
+          type: 'nodebuffer',
+          platform: 'UNIX',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 1 },
+          streamFiles: true,
+        })
+        .on('error', reject)
+        .pipe(createWriteStream(archivePath))
+        .on('finish', resolve)
+        .on('error', reject);
+    });
+  } else {
+    console.log(`Creating ${path.relative(root, archivePath)}…`);
+    const result = spawnSync(
+      'tar',
+      ['-czf', archivePath, '-C', path.dirname(staging), path.basename(staging)],
+      { stdio: 'inherit' },
+    );
+    if (result.error || result.status !== 0) {
+      console.error(
+        `Could not create ${path.relative(root, archivePath)}: ${result.error?.message ?? `tar exited with ${result.status}`}`,
+      );
+      process.exit(1);
+    }
+  }
 }
 
-console.log(`Portable build: ${path.relative(root, staging)}${process.argv.includes('--dir-only') ? '' : `\nArchive: ${path.relative(root, zipPath)}`}`);
+console.log(
+  `Portable build: ${path.relative(root, staging)}${dirOnly ? '' : `\nArchive: ${path.relative(root, archivePath)}`}`,
+);
