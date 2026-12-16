@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon-source.png" alt="Subtitle Agent Icon" width="128">
+  <img src="src-tauri/icons/icon.png" alt="Subtitle Agent icon" width="128">
   <h1 align="center">Subtitle Agent</h1>
   <p align="center">
     A local-first subtitle studio for SRT and ASS. Edit with deterministic operations, preview exact libass typesetting, and let a vision-capable agent inspect frames, edit batches, and typeset signs without ever bypassing the document model.
@@ -17,7 +17,7 @@
     <img src="https://img.shields.io/badge/UI-React%2019%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React 19 + Vite">
     <img src="https://img.shields.io/badge/Preview-libass%20%2F%20JASSUB-facc15?style=flat-square" alt="libass / JASSUB preview">
     <img src="https://img.shields.io/badge/Video-FFmpeg%20bundled-007808?style=flat-square&logo=ffmpeg&logoColor=white" alt="FFmpeg bundled">
-    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey?style=flat-square" alt="Platform: Windows, Linux, macOS">
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey?style=flat-square" alt="Platform: Windows, Linux">
     <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License: MIT">
     <img src="https://img.shields.io/badge/Status-Active-success?style=flat-square" alt="Status: Active">
   </p>
@@ -60,9 +60,10 @@ Subtitle Agent is a desktop subtitle studio for **ASS** and **SRT**, built for p
 - **A bounded vision agent.** Use OpenAI, Anthropic, Google Gemini, OpenRouter, or a local OpenAI-compatible endpoint such as Ollama, vLLM or LM Studio. Vision and tool calling are verified before the first request, and every edit passes through the sanitizer.
 - **Inspect without flooding context.** The agent can review local scene cuts, contact sheets, high-resolution crops with coordinate grids and color sampling, and rendered burn-in frames to verify its own typesetting.
 - **Reviewable edits.** Runs create checkpoints, changed lines get a gutter marker, and the Diff inspector supports one-click revert. Large destructive batches wait for approval.
+- **Built-in updates.** Installed Windows and Linux builds check GitHub automatically, show a dot on the Settings icon when a release is newer, download with a progress bar, and ask before restarting to install. Portable and browser builds link straight to the release instead.
 - **Consistency tools.** A locked glossary, term matching and local source-material search keep character names, honorifics and lore consistent across an episode.
 - **Finishing included.** Import an embedded subtitle track, edit it, and export ASS/SRT or mux a new MKV with selected font attachments. Final video export uses a save dialog and never overwrites the source.
-- **Private by default.** Media, projects, fonts, source documents and keys stay on the machine. There is no account, telemetry or background provider call.
+- **Private by default.** Media, projects, fonts, source documents and keys stay on the machine. There is no account, telemetry or background provider call; update checks fetch only public release metadata from GitHub.
 
 ---
 
@@ -121,16 +122,16 @@ Get started from the [Releases page](https://github.com/FlamingWater35/subtitle-
 
 | File | What it is |
 | :--- | :--- |
-| `Subtitle Agent_<version>_x64-setup.exe` | Windows NSIS per-user installer. |
+| `Subtitle Agent_<version>_x64-setup.exe` | Windows NSIS per-user installer (self-updates). |
 | `Subtitle Agent_<version>_x64_en-US.msi` | Windows MSI installer. |
-| `Subtitle-Agent-<version>-windows-portable.zip` | Windows portable folder; run `Start Subtitle Agent.cmd`. |
-| `Subtitle-Agent-<version>-linux-portable.zip` | Linux portable folder; run `./start-subtitle-agent.sh`. |
-| `*.AppImage`, `*.deb`, `*.rpm` | Linux desktop bundles. |
-| `*.dmg`, `Subtitle-Agent-<version>-macos-*.zip` | macOS installer and portable archive. |
+| `Subtitle-Agent_<version>_windows-x64_portable.zip` | Windows portable folder; unzip and run `Start Subtitle Agent.cmd`. |
+| `Subtitle Agent_<version>_amd64.AppImage` | Linux AppImage, single file (self-updates). |
+| `subtitle-agent_<version>_amd64.deb`, `subtitle-agent-<version>-1.x86_64.rpm` | Linux distribution packages. |
+| `Subtitle-Agent_<version>_linux-x64_portable.tar.gz` | Linux portable folder; untar and run `./start-subtitle-agent.sh`. |
 
-Portable launchers keep projects, settings, logs and cached media in the `data` folder beside the app. Installers use the normal platform app-data folder. Each release includes `SHA256SUMS.txt`.
+Portable launchers keep projects, settings, logs and cached media in the `data` folder beside the app, and do not self-update; Settings links to the latest release when one is available. Installers use the normal platform app-data folder. Each release includes `CHANGELOG.md`, `latest.json` (the signed update manifest) and `SHA256SUMS.txt`.
 
-**Requirements.** Windows 10/11 x64 with WebView2, a Linux desktop with WebKitGTK 4.1, or macOS. FFmpeg and FFprobe are bundled with desktop releases.
+**Requirements.** Windows 10/11 x64 with WebView2, or a Linux x64 desktop with WebKitGTK 4.1. Releases are published for Windows and Linux; macOS can still be built from source with the manual desktop workflow. FFmpeg and FFprobe are bundled with desktop releases.
 
 **Unsigned builds.** Installers are not code-signed, so Windows SmartScreen or macOS Gatekeeper may ask for confirmation. Verify the release notes and checksum before choosing to run them.
 
@@ -159,14 +160,14 @@ Open **Open the demo project** to explore the workspace without a video or API k
 | `npm run check:rust` | `cargo check` for the desktop host |
 | `npm run tauri:dev` | Desktop app in development mode |
 | `npm run tauri:build` | Build installers and native bundles |
-| `npm run package:portable` | Assemble the portable directory and `.zip` |
+| `npm run package:portable` | Assemble the portable directory and `.zip` (Windows) or `.tar.gz` (Linux/macOS) |
 | `npm run ffmpeg:ensure` | Fetch FFmpeg/FFprobe sidecars for this target |
-| `npm run changelog -- --version=1.1.0` | Generate changelog and release notes |
+| `npm run changelog -- --version=1.2.0` | Add commits since the previous tag to `CHANGELOG.md` and write `release-changes.md` |
 
 On Debian/Ubuntu, install the Linux Tauri dependencies before building:
 
 ```bash
-sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
+sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 rpm
 ```
 
 ### 🔨 Building the Release
@@ -174,15 +175,18 @@ sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev 
 The product version lives in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and their lockfiles. Keep them in sync.
 
 ```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\subtitle-agent-updater.key"
 npm run check
 npm run e2e
 cargo test --manifest-path src-tauri/Cargo.toml
-npm run tauri:build            # installers + native bundles
-npm run package:portable       # portable directory and zip for this platform
-node scripts/changelog.mjs --version=1.1.0
+npm run tauri:build            # signed installers + updater artifacts
+npm run package:portable       # portable directory + zip or tar.gz
+node scripts/changelog.mjs --version=1.2.0
 ```
 
-Outputs land under `src-tauri/target/release/bundle/` and `dist/`. Pushing a `vX.Y.Z` tag that matches the checked-in version runs the release workflow, builds every platform, and attaches installers, portable archives, `CHANGELOG.md` and `SHA256SUMS.txt` to the GitHub release.
+Outputs land under `src-tauri/target/release/bundle/` and `dist/`. Pushing a `vX.Y.Z` tag that matches the checked-in version runs the release workflow, builds the Windows and Linux artifacts, and attaches installers, portable archives, `CHANGELOG.md`, `latest.json` and `SHA256SUMS.txt` to the GitHub release.
+
+The release workflow runs only for `v*` tags or manual dispatch. It adds the new commits to `CHANGELOG.md` automatically, builds a Windows NSIS/MSI installer and portable zip plus a Linux AppImage, `.deb`, `.rpm` and portable tar.gz, signs the updater artifacts, and publishes `latest.json` for in-app updates. Release builds need the repository secret `TAURI_SIGNING_PRIVATE_KEY`; the matching public key is in `src-tauri/tauri.conf.json`. Keep the private key in `~/.tauri/subtitle-agent-updater.key` and never commit it.
 
 ---
 
@@ -232,6 +236,8 @@ Outputs land under `src-tauri/target/release/bundle/` and `dist/`. Pushing a `vX
 - **Paused preview is blank or video turns black after seeking** — update WebView2 on Windows or WebKitGTK on Linux and reload the project. Missing CJK glyphs should be covered by the bundled fallback fonts; if not, reinstall the app.
 - **Subtitle text renders as tofu** — choose an installed or downloadable font in the style editor. The bundled fallback covers Chinese, Japanese kana and Korean Hangul.
 - **Imported tags look like raw `{an8}` or `{pos(...)}`** — the sanitizer repairs these on import and edit. Valid ASS is untouched; check the import report for warnings.
+- **"Automatic updates are not available for this build"** — portable builds, `.deb`/`.rpm` installs, and the browser build cannot update in place. Use **View release** to download the new installer or archive and keep your projects.
+- **An update check fails** — Settings shows the GitHub error (rate limit or network). Try **Check again** later; editing and export continue to work.
 - **A project opens slowly** — MKV/HEVC sources may need a playback proxy. The opening card shows progress, and repeated opens reuse the cache.
 - **Linux build or launch fails** — install the Tauri dependencies listed in [Development Setup](#-development-setup-from-source), including `libwebkit2gtk-4.1-dev`.
 - **SmartScreen or Gatekeeper warns** — release builds are unsigned. Verify the release and checksum before running.

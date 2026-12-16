@@ -13,7 +13,8 @@ living document: update it when a decision changes, and record why.
    subtitle document that a human can inspect, diff, undo, and export without the agent.
 2. **Local first.** Media, fonts, source novels, project files, and keys stay on the
    machine. There is no account, cloud project, or telemetry. Network access happens
-   only when the user explicitly runs an agent turn.
+   for agent turns, update checks against public GitHub release metadata, and
+   user-requested font downloads.
 3. **Deterministic before generative.** Timing shifts, overlap repair, conversion,
    cleanup, and export are local commands with zero token cost. The agent is for judgment,
    not for arithmetic.
@@ -44,7 +45,7 @@ living document: update it when a decision changes, and record why.
 | Package | Responsibility | May depend on |
 | --- | --- | --- |
 | `core-domain` | Document AST, SRT/ASS parse/serialize, sanitize, SRT→ASS, diff/patch undo, glossary matching, mode capability filters, RAG chunking | nothing |
-| `platform-ports` | Interfaces for files, media, fonts, RAG, secrets, HTTP, dialogs | core types |
+| `platform-ports` | Interfaces for files, media, fonts, RAG, secrets, HTTP, dialogs, updates | core types |
 | `ai-orchestrator` | Provider adapters, capability registry, Zod tool schemas, ReAct loop, context compaction, frame planning | ports, core |
 | `adapter-web` | File System Access / `<input>` fallback, Object URLs, canvas frame extraction, IndexedDB RAG, WebCrypto secrets | ports, core |
 | `adapter-tauri` | Invoke-based implementations of the same ports | ports, core, `@tauri-apps/api` |
@@ -55,7 +56,7 @@ living document: update it when a decision changes, and record why.
 
 **Hexagonal ports, single DI root.** `PlatformProvider` receives one `PlatformPorts`
 object and exposes it through React context. The UI never branches on `isTauri`. The only
-host-specific selection lives in `apps/desktop-ui/src/di/createPlatform.ts`.
+host-specific selection lives in `apps/desktop-ui/src/App.tsx`.
 
 **Stateless Rust where possible.** The Rust host does not own subtitle state. It exposes
 media/font/rag/secret commands; the project document lives in the UI store and is saved
@@ -111,6 +112,18 @@ are absent from the schema in SRT mode—not just rejected at runtime.
 sheets deduplicate nine frames into one image, queries paginate at 50 lines, glossary
 injection is batch-scoped, and long runs compact old tool payloads. The UI shows token
 and cost telemetry per run.
+
+**Updates are a port, not a UI special case.** `UpdaterPort` has one desktop adapter
+and one browser adapter. The browser always reports "not self-updatable" and links to
+the latest GitHub release. The desktop adapter asks the Rust host whether this install
+can self-update: installed NSIS Windows builds and Linux AppImages can; portable
+builds, dev builds, `.deb`/`.rpm` installs, and macOS builds link to the release instead.
+The Tauri adapter checks the signed `latest.json`, downloads with progress into the
+plugin's resource, and waits for the user's restart confirmation before installing and
+relaunching. Windows uses the updater's quiet install mode, so no console or installer
+window appears. The release pipeline signs NSIS and AppImage artifacts with a key that
+exists only in a GitHub secret, and fails the release if any required installer,
+portable archive, or signature is missing.
 
 ## 3. Domain model
 
@@ -345,6 +358,9 @@ announces the active line's timecodes.
 | Encoding weirdness | BOM/UTF-16/Shift-JIS/GBK/1252 detection; import report lists repairs |
 | Unsupported codec | Desktop remux/proxy; web shows a clear compatibility notice |
 | Missing font | Three-tier resolution; warning badge; bundled Noto fallback |
+| Update check fails | Settings shows the error and keeps the check button; editing is unaffected |
+| Update signature invalid | Tauri's updater refuses the install; app keeps running on the current version |
+| Update unsupported | Portable, `.deb`/`.rpm`, dev, web, and macOS builds show **View release** |
 
 ## 7. Testing strategy
 
@@ -354,6 +370,10 @@ announces the active line's timecodes.
   compaction, frame-planning math, destructive-edit guard.
 - **Adapters**: pure helpers (encoding, range parsing, frame math) and jsdom/IndexedDB
   integration for secrets/RAG.
+- **Updates and releases**: mocked `UpdaterPort` tests for progress and restart
+  confirmation, static panel tests for each state, Web adapter tests for the GitHub
+  release check, and Node tests that verify the release-notes tables and signed
+  `latest.json` output against fixture assets.
 - **UI**: component tests for the editor invariants; Playwright e2e against the built
   app for launcher → demo project → edit → convert → export, and agent demo run.
 - **Rust**: `cargo test` for range parser, font matching, RAG search; `cargo check` for
@@ -381,11 +401,20 @@ pass**:
 - ASS editing: `\pos`/`\move` handles are draggable over the video, karaoke syllables
   have a structured duration editor, and vector drawings get a PlayRes preview,
   validation, scaling, and draggable path points.
-- The desktop window is created in Rust setup with an explicit WebView2 data directory;
-  this fixes silent `Access is denied` startup exits on locked-down profiles.
+- The desktop window is created from `tauri.conf.json` and builds into `src-tauri/target`;
+  the earlier Rust-side window creation and `%LOCALAPPDATA%` build workaround were removed
+  in 1.1.0.
+- Application updates: Windows NSIS installs and Linux AppImages self-update from the
+  signed `latest.json` manifest; Settings shows an update indicator, download progress,
+  and restart confirmation. Portable and unsupported builds link to the release.
+- Release automation: `release.yml` runs on `v*` tags or manual dispatch, adds commits
+  since the previous tag to `CHANGELOG.md`, builds signed Windows NSIS/MSI + portable
+  zip and Linux AppImage/deb/rpm + portable tar.gz, and publishes the release with
+  generated download tables, `latest.json`, `CHANGELOG.md`, and `SHA256SUMS.txt`.
 - Web RAG uses IndexedDB + BM25-style scoring. Vector embeddings are optional; the
   desktop host stores vectors and fuses with RRF when provided.
 - Web playback uses the browser decoder first and lazily falls back to a single-thread
   `ffmpeg.wasm` remux/transcode for MKV, AVI, and unsupported codecs. The core is
   configurable with `VITE_FFMPEG_CORE_BASE_URL`; see [docs/WEB_MEDIA.md](docs/WEB_MEDIA.md).
-- Not yet: collaborative editing, signed installers, and a production CORS relay for web.
+- Not yet: collaborative editing, OS code-signing/notarization of installers, and a
+  production CORS relay for web.

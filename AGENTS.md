@@ -13,7 +13,7 @@ without ever bypassing the document model.
 
 ```text
 packages/core-domain/     Pure TS: parsers, sanitizer, converter, undo, glossary, modes
-packages/platform-ports/  Typed port interfaces only; no implementations
+packages/platform-ports/  Typed port interfaces only; no implementations (includes UpdaterPort)
 packages/ai-orchestrator/ Providers, tool schemas, agent loop, frame planning, RAG chunking
 packages/adapter-web/     Browser adapters (Blob URLs, canvas frames, ffmpeg.wasm remux, IndexedDB)
 packages/adapter-tauri/   Desktop adapters (invoke into src-tauri)
@@ -21,6 +21,7 @@ apps/desktop-ui/          React 19 + Vite + Zustand UI; the only place DOM lives
 src-tauri/                Rust host: local media server, FFmpeg, fonts, SQLite, keyring
 tests/                    Cross-package tests and fixtures
 e2e/                      Playwright flows against the built web app
+.github/workflows/        release (v* tags or manual dispatch) and manual desktop builds
 .agents/skills/           Workspace-pinned agent skills (frontend, Tauri, Vitest, React)
 ```
 
@@ -28,8 +29,9 @@ e2e/                      Playwright flows against the built web app
 
 1. `core-domain` and `ai-orchestrator` are pure TypeScript: no DOM, no `window`,
    no Node built-ins, no Tauri imports, no network calls. They take ports and plain data.
-2. React components never import `@tauri-apps/api`, call `invoke`, touch FFmpeg,
-   or call provider SDKs. Everything goes through `PlatformPorts` or the orchestrator.
+2. React components never import `@tauri-apps/api`, `@tauri-apps/plugin-*`, call `invoke`,
+   touch FFmpeg, or call provider SDKs. Everything goes through `PlatformPorts` or the
+   orchestrator. Updates use `UpdaterPort`, never plugin APIs from the UI.
 3. Adapters translate only. Business rules belong in `core-domain`; retry,
    backoff, token budgeting, and tool execution belong in `ai-orchestrator`.
 4. The Rust host owns native media, fonts, keyring, and SQLite. It must not contain
@@ -49,8 +51,8 @@ npm run check:rust       # cargo check for the Tauri host
 npm run e2e              # Playwright (install browsers first if needed)
 npm run tauri:dev        # desktop app (requires Rust + Tauri prerequisites)
 npm run tauri:build      # MSI/NSIS, AppImage/deb, or macOS bundle
-npm run package:portable # portable directory + zip for the current target
-npm run changelog -- --version=1.1.0  # changelog/release notes from commits
+npm run package:portable # portable directory + zip (Windows) or tar.gz (Linux/macOS)
+npm run changelog -- --version=1.2.0  # add commits to CHANGELOG.md + release-changes.md
 npm run ffmpeg:ensure    # fetch gitignored FFmpeg/FFprobe sidecars for this target
 npm run ffmpeg:manifest -- --version=9.1 --base-url=…  # release manifest
 npm run fonts:sync       # regenerate apps/desktop-ui/src/data/google-fonts.json
@@ -84,6 +86,8 @@ either a component test or an e2e assertion. Rust changes additionally require
 - Browser adapters: jsdom + fake-indexeddb, or pure functions extracted from adapters.
   ffmpeg.wasm command/caching tests use an injected fake runtime, never a network core.
 - UI: Testing Library for interactive invariants; e2e for the full demo project.
+- Updater: mock `UpdaterPort` for check/progress/restart/link states; release scripts
+  have standalone tests for exact asset names and updater signatures.
 - Never delete a test to make a change pass. If behavior intentionally changes,
   update the test name and assertion together and explain why in the commit.
 
@@ -108,6 +112,16 @@ either a component test or an e2e assertion. Rust changes additionally require
 - The desktop window uses Tauri's normal configuration in `tauri.conf.json` and builds
   into the workspace `src-tauri/target`; do not reintroduce a custom dev target or
   Rust-side window creation.
+- App updates are signed with the Tauri updater key. The private key is kept in the
+  `TAURI_SIGNING_PRIVATE_KEY` GitHub secret and the maintainer's local `~/.tauri` folder;
+  never commit it. Installed NSIS Windows builds and Linux AppImages self-update through
+  `latest.json`; portable, dev, deb/rpm, web, and macOS builds show a link to the latest
+  release instead. Keep the updater's Windows install mode quiet and never add a
+  console window to the update/relaunch path.
+- The release workflow (`release.yml`) runs only on `v*` tags or manual dispatch. It adds
+  commits since the previous tag to `CHANGELOG.md`, builds signed installers and portable
+  archives for Windows and Linux, fails if a required artifact/signature is missing, and
+  publishes the release, `latest.json`, `CHANGELOG.md`, and `SHA256SUMS.txt`.
 
 ## Git and commits
 
