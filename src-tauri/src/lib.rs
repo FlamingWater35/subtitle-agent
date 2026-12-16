@@ -13,6 +13,7 @@ mod rag_commands;
 mod secrets;
 mod state;
 mod toolchain;
+mod updater;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -50,6 +51,9 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             logging::log("setup: begin");
             let data_dir = resolve_data_dir(app);
@@ -105,6 +109,8 @@ pub fn run() {
             toolchain::media_engine_status,
             toolchain::media_engine_check_update,
             toolchain::media_engine_install_update,
+            updater::app_update_support,
+            updater::open_release_page,
         ])
         .run(tauri::generate_context!());
     match result {

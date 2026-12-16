@@ -1,7 +1,7 @@
 {
   "name": "subtitle-agent",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Local-first, AI-assisted subtitle studio for SRT and ASS workflows",
   "license": "MIT",

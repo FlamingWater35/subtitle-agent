@@ -3,6 +3,7 @@ import type { PlatformPorts } from '@subtitle-agent/platform-ports';
 import { PlatformProvider } from './di/PlatformContext.js';
 import { useProjectStore } from './stores/projectStore.js';
 import { useSettingsStore } from './stores/settingsStore.js';
+import { useUpdaterStore } from './stores/updaterStore.js';
 import { useUiStore } from './stores/uiStore.js';
 import { LauncherScreen } from './components/launcher/LauncherScreen.js';
 import { Workspace } from './components/workspace/Workspace.js';
@@ -72,6 +73,21 @@ export function App() {
   useEffect(() => {
     document.title = loaded ? `${projectName} · Subtitle Agent` : 'Subtitle Agent';
   }, [loaded, projectName]);
+
+  useEffect(() => {
+    if (!platform) return;
+    void useUpdaterStore.getState().initialize();
+    const timer = window.setInterval(
+      () => {
+        const state = useUpdaterStore.getState();
+        if (state.phase === 'up-to-date' || state.phase === 'error' || state.phase === 'idle') {
+          void state.check();
+        }
+      },
+      6 * 60 * 60 * 1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [platform]);
 
   useShortcuts();
 

@@ -34,6 +34,7 @@ import { usePlatform } from '../../di/PlatformContext.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
 import { Modal } from '../ui/Modal.js';
+import { UpdaterSection } from './UpdaterSection.js';
 
 export function SettingsModal() {
   const platform = usePlatform();
@@ -266,6 +267,8 @@ export function SettingsModal() {
         </>
       }
     >
+      <UpdaterSection />
+
       <section className="form-section">
         <div className="form-section__title">
           <Server /> Provider

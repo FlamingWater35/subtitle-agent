@@ -6,6 +6,8 @@
   "permissions": [
     "core:default",
     "dialog:default",
+    "process:default",
+    "updater:default",
     {
       "identifier": "http:default",
       "allow": [

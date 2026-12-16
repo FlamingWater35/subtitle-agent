@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Subtitle Agent",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "identifier": "studio.subtitleagent.app",
   "build": {
     "beforeDevCommand": "npm run ffmpeg:ensure && npm run dev",
@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "externalBin": [
       "binaries/ffmpeg",
       "binaries/ffprobe"
@@ -46,5 +47,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzNjAwMjcyN0QxN0M0OEUKUldTT3hCZDljZ0pnSStIUWtyVTdDVjlGa3Q5bEdESExZYWJDaklXam51WWFyZzJXTWwxcmxrdlIK",
+      "endpoints": [
+        "https://github.com/FlamingWater35/subtitle-agent/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
   }
 }

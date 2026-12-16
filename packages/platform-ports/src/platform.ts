@@ -22,6 +22,7 @@ export interface PlatformPorts {
   rag: import('./rag-store.port.js').RagStorePort;
   secrets: import('./secret-store.port.js').SecretStorePort;
   http: import('./http-client.port.js').HttpClientPort;
+  updater: import('./updater.port.js').UpdaterPort;
   clipboard: ClipboardPort;
   toast: ToastPort;
   host: {

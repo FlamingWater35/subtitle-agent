@@ -8,6 +8,9 @@ import { WebRagStore, MemoryRagStore } from './rag.js';
 import { WebCryptoSecretStore, MemorySecretStore } from './secrets.js';
 import { FetchHttpClient } from './http.js';
 import { WebFontRegistry } from './fonts.js';
+import { WebUpdater } from './updater.js';
+
+const WEB_APP_VERSION = '1.2.0';
 
 export interface WebPlatformOptions {
   toast?: ToastPort;
@@ -36,6 +39,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPor
     typeof crypto !== 'undefined' && crypto.subtle
       ? new WebCryptoSecretStore()
       : new MemorySecretStore();
+  const http = options.http ?? new FetchHttpClient();
   return {
     files,
     media,
@@ -43,7 +47,8 @@ export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPor
     documents,
     rag,
     secrets,
-    http: options.http ?? new FetchHttpClient(),
+    http,
+    updater: new WebUpdater(http, `${WEB_APP_VERSION}-web`),
     clipboard: {
       async writeText(text: string) {
         if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
@@ -53,7 +58,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): PlatformPor
     host: {
       kind: 'web',
       platform: typeof navigator !== 'undefined' ? navigator.platform : 'browser',
-      version: '1.1.0-web',
+      version: `${WEB_APP_VERSION}-web`,
       supportsNativeMedia: false,
       supportsBurnIn: false,
       supportsSystemFonts: false,
@@ -71,3 +76,4 @@ export * from './rag.js';
 export * from './secrets.js';
 export * from './http.js';
 export * from './fonts.js';
+export * from './updater.js';

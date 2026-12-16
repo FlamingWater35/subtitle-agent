@@ -2,6 +2,23 @@ import { expect, test } from '@playwright/test';
 import { countBrightPixels, decodePng } from './png.js';
 
 test.describe('launcher and demo workspace', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route(
+      'https://api.github.com/repos/FlamingWater35/subtitle-agent/releases/latest',
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            tag_name: 'v1.2.0',
+            html_url: 'https://github.com/FlamingWater35/subtitle-agent/releases/tag/v1.2.0',
+            body: '',
+            published_at: '2026-12-16T00:00:00Z',
+          }),
+        }),
+    );
+  });
+
   test('opens the demo project with an exact libass preview', async ({ page }) => {
     await page.goto('/');
     await expect(
@@ -68,6 +85,47 @@ test.describe('launcher and demo workspace', () => {
     await expect(
       page.getByRole('checkbox', { name: /Auto-approve destructive edits/i }),
     ).not.toBeChecked();
+  });
+
+  test('shows an update indicator and a release link when self-update is unavailable', async ({
+    page,
+    context,
+  }) => {
+    await page.route(
+      'https://api.github.com/repos/FlamingWater35/subtitle-agent/releases/latest',
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            tag_name: 'v2.0.0',
+            html_url: 'https://github.com/FlamingWater35/subtitle-agent/releases/tag/v2.0.0',
+            body: 'A newer release',
+            published_at: '2026-12-17T00:00:00Z',
+          }),
+        }),
+    );
+    await context.route('https://github.com/FlamingWater35/subtitle-agent/releases/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Release</title>' }),
+    );
+
+    await page.goto('/');
+    const settingsButton = page.locator('.topbar .icon-btn[aria-label="Provider settings"]');
+    await expect(settingsButton).toHaveAttribute('data-update-available', 'true');
+    await settingsButton.click();
+    await expect(page.getByRole('heading', { name: 'Agent connection' })).toBeVisible();
+
+    const updateSection = page.getByTestId('updater-section');
+    await expect(updateSection).toContainText('Version 2.0.0 is available');
+    await expect(updateSection.getByRole('button', { name: /View release/ })).toBeVisible();
+    await expect(updateSection.getByRole('button', { name: /Update to/ })).toHaveCount(0);
+    await expect(updateSection).toContainText('Automatic updates are not available');
+
+    const popupPromise = context.waitForEvent('page');
+    await updateSection.getByRole('button', { name: /View release/ }).click();
+    const popup = await popupPromise;
+    await expect.poll(() => popup.url()).toContain('/releases/tag/v2.0.0');
+    await popup.close();
   });
 
   test('transport controls and keyboard shortcuts respond', async ({ page }) => {

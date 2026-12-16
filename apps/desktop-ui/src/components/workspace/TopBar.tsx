@@ -9,6 +9,7 @@ import {
 import { Brand } from '../Brand.js';
 import { useProjectStore } from '../../stores/projectStore.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
+import { useUpdaterStore } from '../../stores/updaterStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
 import { formatRelativeTime } from '../../lib/format.js';
 import { preflightProvider } from '@subtitle-agent/ai-orchestrator';
@@ -30,6 +31,12 @@ export function TopBar() {
   const openDialog = useUiStore((state) => state.openDialog);
   const config = useSettingsStore((state) => state.config);
   const hasKey = useSettingsStore((state) => state.hasKey);
+  const updaterPhase = useUpdaterStore((state) => state.phase);
+  const updateFound =
+    updaterPhase === 'available' ||
+    updaterPhase === 'downloading' ||
+    updaterPhase === 'ready' ||
+    updaterPhase === 'installing';
   const ready = preflightProvider(config, hasKey).ok;
 
   return (
@@ -119,11 +126,14 @@ export function TopBar() {
         </button>
         <button
           type="button"
-          className="icon-btn"
+          className={`icon-btn${updateFound ? ' icon-btn--update' : ''}`}
           aria-label="Settings"
+          title={updateFound ? 'Settings — update available' : 'Settings'}
+          data-update-available={updateFound ? 'true' : undefined}
           onClick={() => openDialog('settings')}
         >
           <Settings />
+          {updateFound ? <span className="update-dot" aria-hidden="true" /> : null}
         </button>
         <button
           type="button"

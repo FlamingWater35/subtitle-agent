@@ -13,6 +13,8 @@
     "@subtitle-agent/core-domain": "0.1.0",
     "@subtitle-agent/platform-ports": "0.1.0",
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-http": "^2.10.0"
+    "@tauri-apps/plugin-http": "^2.10.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1"
   }
 }

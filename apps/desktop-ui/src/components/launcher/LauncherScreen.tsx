@@ -19,6 +19,7 @@ import { preflightProvider } from '@subtitle-agent/ai-orchestrator';
 import { Brand } from '../Brand.js';
 import { useProjectStore } from '../../stores/projectStore.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
+import { useUpdaterStore } from '../../stores/updaterStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
 import { usePlatform } from '../../di/PlatformContext.js';
 import { formatDurationLong, formatRelativeTime } from '../../lib/format.js';
@@ -38,6 +39,12 @@ export function LauncherScreen() {
   const config = useSettingsStore((state) => state.config);
   const hasKey = useSettingsStore((state) => state.hasKey);
   const initialized = useSettingsStore((state) => state.initialized);
+  const updaterPhase = useUpdaterStore((state) => state.phase);
+  const updateFound =
+    updaterPhase === 'available' ||
+    updaterPhase === 'downloading' ||
+    updaterPhase === 'ready' ||
+    updaterPhase === 'installing';
   const [draftAvailable, setDraftAvailable] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
@@ -145,11 +152,14 @@ export function LauncherScreen() {
           </button>
           <button
             type="button"
-            className="icon-btn"
+            className={`icon-btn${updateFound ? ' icon-btn--update' : ''}`}
             aria-label="Provider settings"
+            title={updateFound ? 'Provider settings — update available' : 'Provider settings'}
+            data-update-available={updateFound ? 'true' : undefined}
             onClick={() => openDialog('settings')}
           >
             <Settings />
+            {updateFound ? <span className="update-dot" aria-hidden="true" /> : null}
           </button>
         </div>
       </header>
