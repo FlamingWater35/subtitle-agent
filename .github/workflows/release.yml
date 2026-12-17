@@ -9,7 +9,7 @@ on:
       version:
         description: 'Release version without the v prefix (must match the checked-in version)'
         required: true
-        default: '1.2.0'
+        default: '1.3.0'
       publish:
         description: 'Publish the GitHub release after building (disable for a build-only run)'
         type: boolean

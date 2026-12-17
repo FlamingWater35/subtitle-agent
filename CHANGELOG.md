@@ -1,10 +1,45 @@
-﻿# Changelog
+# Changelog
 
 All notable changes to Subtitle Agent are recorded here. Releases use this file as
 their source of truth; the release workflow appends commits since the previous tag
 when a version section is missing.
 
 ## [Unreleased]
+
+## [1.3.0] - 2026-12-17
+
+### Added
+
+- Agent font discovery with `list_fonts`: installed system fonts plus the bundled
+  Google Fonts catalog, so the agent can choose a family by name and let it download
+  on first render.
+- Inline ASS typography controls in `apply_ass_typesetting`: font family, font size,
+  bold, italic, underline, strikeout, and letter spacing.
+- Per-line `marginL`, `marginR`, `marginV`, and `effect` edits in
+  `batch_edit_subtitles`.
+- Background scene-cut detection on video open, resume, and project load; cuts are
+  saved with the draft and reported by `get_project_overview`.
+
+### Fixed
+
+- Existing API keys are read from the OS keyring after a provider switch, so the
+  agent is no longer blocked by a false "API key required" state.
+- Style colors and typesetting colors normalize CSS hex values to ASS BGR.
+- NUL-escaped and malformed override tags are repaired during sanitization, and
+  stray control characters are stripped.
+- `apply_ass_typesetting` merges conflicting tags into one leading override block,
+  so the newest position, fade, rotation, and color win (libass honors the first
+  `\pos` and `\fad`).
+- The agent tool list now exposes every mode-appropriate tool, including shapes,
+  typesetting, font discovery, stream inspection, embedded subtitle loading, and
+  video export planning.
+- Resuming a draft relinks the original video, playback source, waveform, and fonts
+  instead of falling back to the demo stage.
+
+### Changed
+
+- Agent prompts and tool descriptions now cover font selection, scene cuts, and
+  override-tag replacement behavior.
 
 ## [1.2.0] - 2026-12-16
 

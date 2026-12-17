@@ -10,7 +10,7 @@ import { FetchHttpClient } from './http.js';
 import { WebFontRegistry } from './fonts.js';
 import { WebUpdater } from './updater.js';
 
-const WEB_APP_VERSION = '1.2.0';
+const WEB_APP_VERSION = '1.3.0';
 
 export interface WebPlatformOptions {
   toast?: ToastPort;

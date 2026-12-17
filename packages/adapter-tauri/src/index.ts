@@ -49,7 +49,7 @@ export function createTauriPlatform(options: TauriPlatformOptions = {}): Platfor
         : navigator.userAgent.includes('Linux')
           ? 'linux'
           : 'desktop',
-      version: '1.2.0',
+      version: '1.3.0',
       supportsNativeMedia: true,
       supportsBurnIn: true,
       supportsSystemFonts: true,
