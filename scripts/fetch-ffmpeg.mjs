@@ -90,7 +90,10 @@ if (process.argv.includes('--list-sources')) {
 }
 
 if (process.argv.includes('--check-sources')) {
-  const targets = [
+  // Build runners only need the archive for their own target. Third-party mirrors
+  // can be unreachable from another runner (for example, johnvansickle.com from
+  // Windows), so checking every platform here makes unrelated builds flaky.
+  const allTargets = [
     'x86_64-pc-windows-msvc',
     'aarch64-pc-windows-msvc',
     'x86_64-apple-darwin',
@@ -98,6 +101,7 @@ if (process.argv.includes('--check-sources')) {
     'x86_64-unknown-linux-gnu',
     'aarch64-unknown-linux-gnu',
   ];
+  const targets = process.argv.includes('--all-targets') ? allTargets : [target];
   let failed = false;
   for (const candidate of targets) {
     for (const url of sourcesForTarget(candidate)) {
