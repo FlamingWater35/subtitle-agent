@@ -182,3 +182,21 @@ describe('changelog script', () => {
     );
   });
 });
+
+describe('checksum script', () => {
+  it('writes bare, sorted file names so downloads can be verified in place', () => {
+    const assets = sampleAssets();
+    const output = path.join(assets, 'SHA256SUMS.txt');
+    const result = runScript('checksums.mjs', [
+      `--assets-dir=${assets}`,
+      `--out=${output}`,
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    const lines = readFileSync(output, 'utf8').trim().split(/\r?\n/);
+    expect(lines.length).toBe(7);
+    expect(lines.every((line) => /^[0-9a-f]{64}  [^/\\]+$/.test(line))).toBe(true);
+    expect(lines.some((line) => line.endsWith('  Subtitle Agent_1.2.0_x64-setup.exe'))).toBe(true);
+    const names = lines.map((line) => line.slice(66));
+    expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right)));
+  });
+});

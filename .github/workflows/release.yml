@@ -197,11 +197,10 @@ jobs:
             --out=artifacts/latest.json
 
       - name: Generate SHA-256 checksums
-        working-directory: artifacts
         shell: bash
         run: |
-          find . -type f \( -iname '*.msi' -o -iname '*.exe' -o -iname '*.AppImage' -o -iname '*.deb' -o -iname '*.rpm' -o -iname '*.zip' -o -iname '*.tar.gz' -o -name 'latest.json' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          node scripts/checksums.mjs --assets-dir=artifacts --out=artifacts/SHA256SUMS.txt
+          cat artifacts/SHA256SUMS.txt
 
       - name: Generate release notes from CHANGELOG.md and built files
         shell: bash
