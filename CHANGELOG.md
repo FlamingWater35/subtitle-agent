@@ -14,6 +14,7 @@ when a version section is missing.
 - docs: document the 1.2.0 updater and release flow (13654f4)
 - fix(release): run portable packaging cross-platform and validate publish metadata (7b79fdc)
 - fix(release): link checksums from generated release notes (0f703c2)
+- fix(release): write bare-name checksums for downloads (ab0d238)
 
 ## [1.1.0] - 2026-12-16
 
