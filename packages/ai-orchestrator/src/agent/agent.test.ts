@@ -297,6 +297,51 @@ describe('agent tools', () => {
     expect(getDocument().events[0]?.endMs).toBe(before.endMs - 100);
   });
 
+  it('normalizes CSS hex colors when creating ASS styles', async () => {
+    const { context, getDocument } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'manage_ass_styles')!;
+    const result = await tool.execute(
+      {
+        action: 'upsert',
+        style: {
+          name: 'Title Red',
+          fontName: 'KaiTi',
+          primaryColor: '#C8553D',
+          outlineColor: '#FFFFFF',
+          bold: true,
+          alignment: 8,
+          outline: 0,
+          shadow: 0,
+        },
+      },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    const style = getDocument().styles['Title Red'];
+    expect(style?.primaryColor).toBe('&H003D55C8');
+    expect(style?.outlineColor).toBe('&H00FFFFFF');
+    expect(style?.bold).toBe(true);
+  });
+
+  it('lists installed and catalog font families for style selection', async () => {
+    const { context } = createContext();
+    const searchFonts = vi.fn(async () => ({
+      installed: [{ family: 'KaiTi', styles: ['Regular'] }],
+      catalog: [{ family: 'Noto Serif SC', category: 'Serif' }],
+      installedTotal: 1,
+      catalogTotal: 12,
+    }));
+    context.searchFonts = searchFonts;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'list_fonts')!;
+    const result = await tool.execute({ query: 'Kai', source: 'all', limit: 10 }, context);
+    expect(searchFonts).toHaveBeenCalledWith({ query: 'Kai', source: 'all', limit: 10 });
+    expect(result.content).toContain('Installed system fonts matching "Kai"');
+    expect(result.content).toContain('KaiTi');
+    expect(result.content).toContain('Noto Serif SC [Serif]');
+    expect(result.content).toContain('showing 1 of 12');
+    expect(getToolsForMode('srt', false).map((tool) => tool.name)).not.toContain('list_fonts');
+  });
+
   it('builds valid typesetting tags', async () => {
     const { context, getDocument } = createContext();
     const id = getDocument().events[0]!.id;
@@ -336,6 +381,59 @@ describe('agent tools', () => {
     expect(text).toContain('\\alpha&H66&');
     const update = edits.mock.calls[0]?.[0].find((edit) => edit.type === 'update');
     expect(update?.type === 'update' ? update.patch.layer : undefined).toBe(2);
+  });
+
+  it('keeps the newest override tags after existing leading tags', async () => {
+    const { context, getDocument } = createContext();
+    const id = getDocument().events[0]!.id;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'apply_ass_typesetting')!;
+    await tool.execute({ line_id: id, pos: [100, 200] }, context);
+    await tool.execute(
+      {
+        line_id: id,
+        pos: [300, 400],
+        alignment: 8,
+        font_name: 'Noto Serif SC',
+        font_size: 64,
+        bold: true,
+        italic: false,
+        underline: true,
+        strike_out: false,
+        spacing: 1.5,
+      },
+      context,
+    );
+    const text = getDocument().events[0]!.rawText;
+    const earlier = text.indexOf('\\pos(300,400)');
+    const older = text.lastIndexOf('\\pos(100,200)');
+    expect(earlier).toBeGreaterThan(older);
+    expect(text).toContain('\\an8\\fnNoto Serif SC\\fs64\\b1\\i0\\u1\\s0\\fsp1.5');
+  });
+
+  it('updates per-line margins and effect through batch_edit_subtitles', async () => {
+    const { context, getDocument } = createContext();
+    const id = getDocument().events[0]!.id;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'batch_edit_subtitles')!;
+    const result = await tool.execute(
+      {
+        reason: 'Adjust margins and effect for this cue',
+        ops: [
+          {
+            op: 'update',
+            id,
+            marginL: 30,
+            line: { marginR: 40, marginV: 50, effect: 'Banner;20' },
+          },
+        ],
+      },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    const event = getDocument().events[0]!;
+    expect(event.marginL).toBe(30);
+    expect(event.marginR).toBe(40);
+    expect(event.marginV).toBe(50);
+    expect(event.effect).toBe('Banner;20');
   });
 
   it('inspects embedded streams without changing the document', async () => {

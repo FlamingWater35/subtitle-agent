@@ -16,6 +16,7 @@ import {
   type TokenUsage,
 } from '@subtitle-agent/ai-orchestrator';
 import type { PlatformPorts } from '@subtitle-agent/platform-ports';
+import { GOOGLE_FONTS, searchGoogleFonts } from '../lib/google-fonts.js';
 import { renderGlossaryContext, selectRelevantGlossary } from '@subtitle-agent/core-domain';
 import { useProjectStore } from './projectStore.js';
 import { useSettingsStore } from './settingsStore.js';
@@ -45,6 +46,7 @@ const TOOL_LABELS: Record<string, string> = {
   glossary_upsert: 'Updated glossary',
   search_source_material: 'Searched source material',
   manage_ass_styles: 'Managed ASS styles',
+  list_fonts: 'Listed available fonts',
   apply_ass_typesetting: 'Applied typesetting',
   draw_ass_shape: 'Drew ASS shape',
   inspect_media_streams: 'Inspected embedded streams',
@@ -129,6 +131,39 @@ function createToolContext(platform: PlatformPorts, allowDestructive: boolean): 
           key: conflict.key,
           resolution: conflict.resolution,
         })),
+      };
+    },
+    searchFonts: async ({ query, source, limit }) => {
+      const installedRaw =
+        source === 'catalog'
+          ? []
+          : await platform.fonts.listInstalled().catch(() => []);
+      const needle = query?.trim().toLowerCase() ?? '';
+      const rank = (family: string) => {
+        if (!needle) return 2;
+        const name = family.toLowerCase();
+        if (name === needle) return 0;
+        if (name.startsWith(needle)) return 1;
+        return 2;
+      };
+      const installedMatches = installedRaw
+        .filter((font) => !needle || font.family.toLowerCase().includes(needle))
+        .sort(
+          (a, b) =>
+            rank(a.family) - rank(b.family) || a.family.localeCompare(b.family),
+        );
+      const catalogMatches =
+        source === 'system'
+          ? []
+          : searchGoogleFonts(query ?? '', GOOGLE_FONTS.length);
+      return {
+        installed: installedMatches.slice(0, limit),
+        catalog: catalogMatches.slice(0, limit).map((font) => ({
+          family: font.family,
+          category: font.category,
+        })),
+        installedTotal: installedMatches.length,
+        catalogTotal: catalogMatches.length,
       };
     },
     createCheckpoint: async (label) => {

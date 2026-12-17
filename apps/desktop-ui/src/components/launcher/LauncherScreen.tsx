@@ -15,7 +15,7 @@ import {
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
-import { preflightProvider } from '@subtitle-agent/ai-orchestrator';
+import { getToolsForMode, preflightProvider } from '@subtitle-agent/ai-orchestrator';
 import { Brand } from '../Brand.js';
 import { useProjectStore } from '../../stores/projectStore.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
@@ -104,6 +104,7 @@ export function LauncherScreen() {
       model: config.modelId,
       vision: config.capabilities.vision,
       tools: config.capabilities.toolCalling,
+      toolCount: getToolsForMode('ass', false).length,
     };
   }, [config, hasKey]);
 
@@ -222,7 +223,9 @@ export function LauncherScreen() {
           </div>
           <div className="rail-footer__row">
             <Sparkles size={12} />
-            <span>Agent tools: {health.tools ? '12 available' : 'tool calls disabled'}</span>
+            <span>
+              Agent tools: {health.tools ? `${health.toolCount} available` : 'tool calls disabled'}
+            </span>
           </div>
         </div>
       </aside>

@@ -232,7 +232,62 @@ async function registerVideoFonts(
   }
 }
 
+interface RelinkedMedia {
+  media: MediaMetadata | null;
+  file: FileRef | null;
+  playbackUrl: string;
+  release?: () => Promise<void>;
+}
+
+/**
+ * Drafts and saved projects store the source path but not the ephemeral loopback
+ * playback URL. Hosts that can reopen a native path re-link it here so frame tools and
+ * the player keep working after a restart; browsers wait for the user to pick the file.
+ */
+async function relinkDraftMedia(
+  platform: PlatformPorts | null,
+  source: MediaMetadata | null,
+): Promise<RelinkedMedia> {
+  const cleared = source ? { ...source, playbackUrl: '' } : null;
+  if (!platform || !cleared) return { media: cleared, file: null, playbackUrl: '' };
+  try {
+    const file = await platform.files.fromPath(cleared.sourceUri);
+    if (!file) return { media: cleared, file: null, playbackUrl: '' };
+    const sourcePlayback = await platform.media.createPlaybackSource(file);
+    await registerVideoFonts(platform, file);
+    return {
+      media: { ...cleared, playbackUrl: sourcePlayback.url },
+      file,
+      playbackUrl: sourcePlayback.url,
+      release: sourcePlayback.release,
+    };
+  } catch {
+    return { media: cleared, file: null, playbackUrl: '' };
+  }
+}
+
 export const useProjectStore = create<ProjectState>((set, get) => {
+  const analyzeScenesLater = (
+    platform: PlatformPorts,
+    file: FileRef,
+    sourceUri: string,
+  ): void => {
+    const analyze = platform.media.analyzeScenes;
+    if (typeof analyze !== 'function') return;
+    void analyze
+      .call(platform.media, file)
+      .then((analysis) => {
+        const state = get();
+        if (!state.media || state.media.sourceUri !== sourceUri) return;
+        if (analysis.sceneBoundariesMs.length === 0) return;
+        set({
+          media: { ...state.media, sceneBoundariesMs: analysis.sceneBoundariesMs },
+        });
+        scheduleDraft(get);
+      })
+      .catch(() => undefined);
+  };
+
   const commit = (
     operations: SubtitleOperation[],
     label: string,
@@ -469,6 +524,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           .extractWaveform(file, 60)
           .then((waveform) => usePlaybackStore.getState().setWaveform(waveform))
           .catch(() => undefined);
+        analyzeScenesLater(platform, file, metadata.sourceUri);
         await platform.files
           .rememberProject({
             id: `local:${file.name}`,
@@ -660,7 +716,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       await releasePlayback?.().catch(() => undefined);
       releasePlayback = null;
       history = new EditHistory();
-      const media = draft.media ? { ...draft.media, playbackUrl: '' } : null;
+      const platform = get().platform;
+      const linked = await relinkDraftMedia(platform, draft.media);
+      releasePlayback = linked.release ?? null;
+      const media = linked.media;
       const document = sanitizeDocument(draft.document, {
         mode: draft.document.format,
       }).document;
@@ -674,9 +733,9 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         fileName: draft.fileName,
         subtitleName: draft.subtitleName,
         media,
-        mediaFile: null,
+        mediaFile: linked.file,
         embeddedSubtitleIndex: draft.embeddedSubtitleIndex ?? null,
-        playbackUrl: '',
+        playbackUrl: linked.playbackUrl,
         document,
         glossary: draft.glossary ?? [],
         checkpoints: [],
@@ -690,10 +749,23 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         ...resetHistory(get()),
       });
       usePlaybackStore.getState().setDuration(media?.durationMs ?? durationOf(document));
-      usePlaybackStore.getState().setWaveform(demoWaveform());
+      usePlaybackStore.getState().setWaveform([]);
       usePlaybackStore.getState().seek(0);
       usePlaybackStore.getState().pause();
-      toast('Draft restored', 'Media is re-linked when you open the video again.', 'success');
+      if (linked.file && platform) {
+        void platform.media
+          .extractWaveform(linked.file, 60)
+          .then((waveform) => usePlaybackStore.getState().setWaveform(waveform))
+          .catch(() => undefined);
+        if (media) analyzeScenesLater(platform, linked.file, media.sourceUri);
+      }
+      toast(
+        'Draft restored',
+        linked.file
+          ? 'Video re-linked from its original path.'
+          : 'Open the video again to re-link playback and frame inspection.',
+        linked.file ? 'success' : 'info',
+      );
       void get().refreshSources();
     },
 
@@ -749,6 +821,8 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         history = new EditHistory();
         await releasePlayback?.().catch(() => undefined);
         releasePlayback = null;
+        const linked = await relinkDraftMedia(platform, parsed.media);
+        releasePlayback = linked.release ?? null;
         set({
           loaded: true,
           isDemo: false,
@@ -757,10 +831,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           projectName: parsed.projectName,
           fileName: parsed.fileName,
           subtitleName: parsed.subtitleName,
-          media: parsed.media ? { ...parsed.media, playbackUrl: '' } : null,
-          mediaFile: null,
+          media: linked.media,
+          mediaFile: linked.file,
           embeddedSubtitleIndex: parsed.embeddedSubtitleIndex ?? null,
-          playbackUrl: '',
+          playbackUrl: linked.playbackUrl,
           document: parsed.document,
           glossary: parsed.glossary ?? [],
           checkpoints: [],
@@ -774,8 +848,16 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           ...resetHistory(get()),
         });
         usePlaybackStore.getState().setDuration(parsed.media?.durationMs ?? durationOf(parsed.document));
-        usePlaybackStore.getState().setWaveform(demoWaveform());
+        usePlaybackStore.getState().setWaveform([]);
         usePlaybackStore.getState().seek(0);
+        usePlaybackStore.getState().pause();
+        if (linked.file) {
+          void platform.media
+            .extractWaveform(linked.file, 60)
+            .then((waveform) => usePlaybackStore.getState().setWaveform(waveform))
+            .catch(() => undefined);
+          if (linked.media) analyzeScenesLater(platform, linked.file, linked.media.sourceUri);
+        }
         void get().refreshSources();
         toast('Project opened', parsed.projectName, 'success');
       } catch (error) {

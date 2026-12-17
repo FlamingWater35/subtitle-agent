@@ -38,7 +38,12 @@ describe('mode capabilities', () => {
     const ass = getModeCapabilities('ass');
     const srt = getModeCapabilities('srt');
     expect(ass.availableTools).toContain('apply_ass_typesetting');
+    expect(ass.availableTools).toContain('draw_ass_shape');
+    expect(ass.availableTools).toContain('list_fonts');
+    expect(ass.availableTools).toContain('inspect_media_streams');
     expect(srt.availableTools).not.toContain('apply_ass_typesetting');
+    expect(srt.availableTools).not.toContain('draw_ass_shape');
+    expect(srt.availableTools).not.toContain('list_fonts');
     expect(srt.disabledTools).toContain('manage_ass_styles');
     expect(srt.gridColumns).toEqual(['#', 'Start', 'End', 'Text']);
     expect(isToolAvailable('srt', 'batch_edit_subtitles')).toBe(true);

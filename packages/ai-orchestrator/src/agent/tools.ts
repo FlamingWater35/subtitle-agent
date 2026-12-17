@@ -18,6 +18,7 @@ import {
   cssColorToAssColor,
   diffText,
   getModeCapabilities,
+  mergeAssOverrideTags,
   serializeAss,
   shapeToDrawing,
   srtInlineToAss,
@@ -58,6 +59,9 @@ export interface AgentToolContext {
   allowDestructive: boolean;
   signal?: AbortSignal;
   applyEdits(operations: SubtitleOperation[], reason: string): Promise<EditsResult>;
+  searchFonts?(
+    input: AgentFontSearchInput,
+  ): Promise<AgentFontSearchResult>;
   upsertGlossary(entries: Array<{
     sourceTerm: string;
     targetTerm: string;
@@ -73,6 +77,19 @@ export interface AgentToolContext {
     fontFamilies?: string[];
   }): Promise<void>;
   requestFrameApproval?(summary: string): Promise<boolean>;
+}
+
+export interface AgentFontSearchInput {
+  query?: string;
+  source: 'all' | 'system' | 'catalog';
+  limit: number;
+}
+
+export interface AgentFontSearchResult {
+  installed: Array<{ family: string; styles: string[] }>;
+  catalog: Array<{ family: string; category: string }>;
+  installedTotal: number;
+  catalogTotal: number;
 }
 
 export interface ToolExecutionResult {
@@ -101,6 +118,10 @@ const timelineFields = {
   style: z.string().optional(),
   layer: z.number().int().min(0).max(100).optional(),
   actor: z.string().max(200).optional(),
+  marginL: z.number().int().min(0).max(5000).optional(),
+  marginR: z.number().int().min(0).max(5000).optional(),
+  marginV: z.number().int().min(0).max(5000).optional(),
+  effect: z.string().max(200).optional(),
   category: z.enum(['dialogue', 'sign', 'karaoke', 'note']).optional(),
   isComment: z.boolean().optional(),
 };
@@ -140,6 +161,10 @@ const batchEditSchema = z.object({
           style: z.string().optional(),
           layer: z.number().int().min(0).max(100).optional(),
           actor: z.string().max(200).optional(),
+          marginL: z.number().int().min(0).max(5000).optional(),
+          marginR: z.number().int().min(0).max(5000).optional(),
+          marginV: z.number().int().min(0).max(5000).optional(),
+          effect: z.string().max(200).optional(),
           category: z.enum(['dialogue', 'sign', 'karaoke', 'note']).optional(),
           isComment: z.boolean().optional(),
         }).strict(),
@@ -287,6 +312,10 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
           style: op.line.style ?? (doc.styles[DEFAULT_STYLE_NAME] ? DEFAULT_STYLE_NAME : Object.keys(doc.styles)[0]),
           layer: op.line.layer ?? 0,
           actor: op.line.actor ?? '',
+          marginL: op.line.marginL ?? 0,
+          marginR: op.line.marginR ?? 0,
+          marginV: op.line.marginV ?? 0,
+          effect: op.line.effect ?? '',
           category: op.line.category ?? 'dialogue',
           isComment: op.line.isComment ?? false,
           lastModifiedBy: 'agent',
@@ -303,6 +332,10 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
           style?: string;
           layer?: number;
           actor?: string;
+          marginL?: number;
+          marginR?: number;
+          marginV?: number;
+          effect?: string;
           category?: 'dialogue' | 'sign' | 'karaoke' | 'note';
           isComment?: boolean;
         } = { ...(op.line ?? {}) };
@@ -313,6 +346,10 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
         if (op.style !== undefined) fields.style = op.style;
         if (op.layer !== undefined) fields.layer = op.layer;
         if (op.actor !== undefined) fields.actor = op.actor;
+        if (op.marginL !== undefined) fields.marginL = op.marginL;
+        if (op.marginR !== undefined) fields.marginR = op.marginR;
+        if (op.marginV !== undefined) fields.marginV = op.marginV;
+        if (op.effect !== undefined) fields.effect = op.effect;
         if (op.category !== undefined) fields.category = op.category;
         if (op.isComment !== undefined) fields.isComment = op.isComment;
         const hasAnyField = Object.values(fields).some((value) => value !== undefined);
@@ -331,6 +368,10 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
         if (fields.style !== undefined) patch.style = fields.style;
         if (fields.layer !== undefined) patch.layer = fields.layer;
         if (fields.actor !== undefined) patch.actor = fields.actor;
+        if (fields.marginL !== undefined) patch.marginL = fields.marginL;
+        if (fields.marginR !== undefined) patch.marginR = fields.marginR;
+        if (fields.marginV !== undefined) patch.marginV = fields.marginV;
+        if (fields.effect !== undefined) patch.effect = fields.effect;
         if (fields.category !== undefined) patch.category = fields.category;
         if (fields.isComment !== undefined) patch.isComment = fields.isComment;
         const changesAnything =
@@ -340,6 +381,10 @@ const batchEditTool: AgentToolDefinition<z.infer<typeof batchEditSchema>> = {
           (patch.style !== undefined && patch.style !== existing.style) ||
           (patch.layer !== undefined && patch.layer !== existing.layer) ||
           (patch.actor !== undefined && patch.actor !== existing.actor) ||
+          (patch.marginL !== undefined && patch.marginL !== existing.marginL) ||
+          (patch.marginR !== undefined && patch.marginR !== existing.marginR) ||
+          (patch.marginV !== undefined && patch.marginV !== existing.marginV) ||
+          (patch.effect !== undefined && patch.effect !== existing.effect) ||
           (patch.category !== undefined && patch.category !== existing.category) ||
           (patch.isComment !== undefined && patch.isComment !== existing.isComment);
         if (!changesAnything) {
@@ -698,7 +743,7 @@ const manageAssStylesTool: AgentToolDefinition<z.infer<typeof manageStylesSchema
     if (input.action === 'list') {
       const lines = Object.values(doc.styles).map(
         (style) =>
-          `${style.name}: ${style.fontName} ${style.fontSize}px ${style.primaryColor} align ${style.alignment} outline ${style.outline} shadow ${style.shadow}`,
+          `${style.name}: font="${style.fontName}" size=${style.fontSize} primary=${style.primaryColor} secondary=${style.secondaryColor} outlineColor=${style.outlineColor} back=${style.backColor} bold=${style.bold} italic=${style.italic} underline=${style.underline} strikeOut=${style.strikeOut} scale=${style.scaleX}/${style.scaleY} spacing=${style.spacing} angle=${style.angle} borderStyle=${style.borderStyle} outlineWidth=${style.outline} shadow=${style.shadow} alignment=${style.alignment} margins=${style.marginL}/${style.marginR}/${style.marginV} encoding=${style.encoding}`,
       );
       return { content: lines.join('\n') };
     }
@@ -722,6 +767,12 @@ const manageAssStylesTool: AgentToolDefinition<z.infer<typeof manageStylesSchema
       ),
       name: input.style.name,
     };
+    // Models (and users) may pass CSS hex colors. ASS stores AABBGGRR, so normalize
+    // every color field before it reaches the serializer.
+    merged.primaryColor = normalizeColor(merged.primaryColor);
+    merged.secondaryColor = normalizeColor(merged.secondaryColor);
+    merged.outlineColor = normalizeColor(merged.outlineColor);
+    merged.backColor = normalizeColor(merged.backColor);
     const result = await ctx.applyEdits(
       [{ type: 'upsertStyle', style: merged }],
       `Upsert ASS style ${input.style.name}`,
@@ -731,6 +782,63 @@ const manageAssStylesTool: AgentToolDefinition<z.infer<typeof manageStylesSchema
         ? `${existing ? 'Updated' : 'Created'} style ${input.style.name}.`
         : result.message,
       isError: !result.applied,
+    };
+  },
+};
+
+const listFontsSchema = z.object({
+  query: z.string().trim().min(1).max(80).optional(),
+  source: z.enum(['all', 'system', 'catalog']).default('all'),
+  limit: z.number().int().min(1).max(80).default(40),
+});
+
+const listFontsTool: AgentToolDefinition<z.infer<typeof listFontsSchema>> = {
+  name: 'list_fonts',
+  description:
+    'Find font families for ASS styles. Returns matching installed OS fonts and downloadable Google Fonts catalog families. Pass a short query such as "serif", "Kai", "Noto", or "handwriting"; use a returned family name as fontName in manage_ass_styles. ASS mode only.',
+  mode: 'ass',
+  schema: listFontsSchema,
+  async execute(input, ctx) {
+    if (!ctx.searchFonts) {
+      return {
+        content: 'Font discovery is unavailable in this host. Use a known family name in manage_ass_styles.',
+        isError: true,
+      };
+    }
+    const result = await ctx.searchFonts({
+      query: input.query,
+      source: input.source,
+      limit: input.limit,
+    });
+    const sections: string[] = [];
+    const queryLabel = input.query ? ` matching "${input.query}"` : '';
+    if (input.source !== 'catalog') {
+      const families = result.installed.map((font) => font.family);
+      sections.push(
+        families.length > 0
+          ? `Installed system fonts${queryLabel} (showing ${families.length} of ${result.installedTotal}): ${families.join('; ')}`
+          : `No installed system fonts${queryLabel} were found.`,
+      );
+    }
+    if (input.source !== 'system') {
+      const families = result.catalog.map((font) => `${font.family} [${font.category}]`);
+      sections.push(
+        families.length > 0
+          ? `Google Fonts catalog${queryLabel} (showing ${families.length} of ${result.catalogTotal}): ${families.join('; ')}`
+          : `No Google Fonts catalog families${queryLabel} were found.`,
+      );
+    }
+    sections.push(
+      'Use a family name exactly as shown as fontName in manage_ass_styles. Catalog families download on first render; installed families are available immediately. Inspect a rendered frame after changing a font.',
+    );
+    return {
+      content: sections.join('\n'),
+      meta: {
+        installed: result.installed.length,
+        installedTotal: result.installedTotal,
+        catalog: result.catalog.length,
+        catalogTotal: result.catalogTotal,
+      },
     };
   },
 };
@@ -757,6 +865,14 @@ const applyTypesettingSchema = z.object({
   scale: z.tuple([z.number().min(1).max(1000), z.number().min(1).max(1000)]).optional(),
   opacity: z.number().min(0).max(100).optional(),
   layer: z.number().int().min(0).max(100).optional(),
+  alignment: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]).optional(),
+  font_name: z.string().min(1).max(200).optional(),
+  font_size: z.number().min(1).max(400).optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  strike_out: z.boolean().optional(),
+  spacing: z.number().min(-100).max(300).optional(),
   raw_override_tags: z.string().max(2_000).optional(),
 });
 
@@ -768,7 +884,7 @@ function normalizeColor(value: string): string {
 const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingSchema>> = {
   name: 'apply_ass_typesetting',
   description:
-    'Apply structured ASS typesetting to one line: position, move, rotation, colors, fades, blur, border, shadow, scale, opacity, layer, style. Builds valid override tags without string concatenation. ASS mode only.',
+    'Apply structured ASS typesetting to one line: position, move, rotation, alignment, colors, fades, blur, border, shadow, scale, opacity, layer, style, inline font family/size, bold, italic, underline, strikeout, and spacing. Builds valid override tags without string concatenation; repeated calls replace conflicting tags in the single leading override block, so the newest values stay active. ASS mode only.',
   mode: 'ass',
   schema: applyTypesettingSchema,
   async execute(input, ctx) {
@@ -791,20 +907,37 @@ const applyTypesettingTool: AgentToolDefinition<z.infer<typeof applyTypesettingS
     if (input.border !== undefined) tags.push(`\\bord${input.border}`);
     if (input.shadow !== undefined) tags.push(`\\shad${input.shadow}`);
     if (input.scale) tags.push(`\\fscx${input.scale[0]}\\fscy${input.scale[1]}`);
-    if (input.opacity !== undefined && input.opacity < 100) {
+    if (input.opacity !== undefined) {
       const alpha = Math.round(((100 - input.opacity) / 100) * 255)
         .toString(16)
         .padStart(2, '0')
         .toUpperCase();
       tags.push(`\\alpha&H${alpha}&`);
     }
-    if (input.raw_override_tags) tags.push(input.raw_override_tags.replace(/^\{+|\}+$/g, ''));
+    if (input.alignment !== undefined) tags.push(`\\an${input.alignment}`);
+    if (input.font_name) {
+      const family = input.font_name.replace(/[{}\r\n]/g, '').trim();
+      if (family) tags.push(`\\fn${family}`);
+    }
+    if (input.font_size !== undefined) tags.push(`\\fs${Math.round(input.font_size)}`);
+    if (input.bold !== undefined) tags.push(`\\b${input.bold ? 1 : 0}`);
+    if (input.italic !== undefined) tags.push(`\\i${input.italic ? 1 : 0}`);
+    if (input.underline !== undefined) tags.push(`\\u${input.underline ? 1 : 0}`);
+    if (input.strike_out !== undefined) tags.push(`\\s${input.strike_out ? 1 : 0}`);
+    if (input.spacing !== undefined) tags.push(`\\fsp${input.spacing}`);
+    if (input.raw_override_tags) {
+      const raw = input.raw_override_tags.replace(/^\{+|\}+$/g, '').trim();
+      if (raw) tags.push(raw.startsWith('\\') ? raw : `\\${raw}`);
+    }
     if (tags.length === 0 && !input.style && input.layer === undefined) {
       throw new Error('Provide at least one typesetting field.');
     }
-    const prefix = tags.length > 0 ? `{${tags.join('')}}` : '';
+    // libass honors the FIRST \pos/\move/\fad in a line, so appending another
+    // override block would silently keep the old value. Merge conflicting tags
+    // into the leading block instead, replacing the older spellings.
+    const nextText = tags.length > 0 ? mergeAssOverrideTags(event.rawText, tags.join('')) : event.rawText;
     const patch: Partial<typeof event> = {
-      rawText: prefix + event.rawText,
+      rawText: nextText,
       lastModifiedBy: 'agent',
       category: event.category === 'dialogue' ? 'sign' : event.category,
       ...(input.style ? { style: input.style } : {}),
@@ -1016,6 +1149,7 @@ export const AGENT_TOOLS: AgentToolDefinition<any>[] = [
   glossaryUpsertTool,
   searchSourceTool,
   manageAssStylesTool,
+  listFontsTool,
   applyTypesettingTool,
   drawShapeTool,
   inspectMediaStreamsTool,

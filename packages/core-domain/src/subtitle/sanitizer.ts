@@ -157,6 +157,16 @@ export function sanitizeDocument(
           message: `Line ${position + 1} had ${repaired.repaired} malformed ASS override block(s); override tags need a leading "\\" and line breaks are \\N. Repaired.`,
         });
       }
+      const cleaned = text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+      if (cleaned !== text) {
+        const removed = text.length - cleaned.length;
+        text = cleaned;
+        issues.push({
+          severity: 'warning',
+          code: 'sanitize.control-char',
+          message: `Removed ${removed} stray control character(s) from line ${position + 1}.`,
+        });
+      }
     } else if (mode === 'srt') {
       text = text.replace(/\\N/gi, '\n').replace(/\\n/gi, '\n');
       if (/\{[^}]*\\/.test(text)) {

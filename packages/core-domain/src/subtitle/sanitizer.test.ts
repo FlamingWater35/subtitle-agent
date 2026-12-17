@@ -104,6 +104,16 @@ describe('sanitizer', () => {
     expect(result.issues.some((issue) => issue.code === 'sanitize.malformed-override')).toBe(false);
   });
 
+  it('recovers NUL-escaped override tags and strips stray control characters', () => {
+    const doc = createDemoSubtitleDocument();
+    doc.events[0]!.rawText = '{' + String.fromCharCode(0) + 'i1}清风洞{' + String.fromCharCode(0) + 'i0} 不养闲人' + String.fromCharCode(1);
+    const result = sanitizeDocument(doc);
+    expect(result.document.events[0]?.rawText).toBe('{\\i1}清风洞{\\i0} 不养闲人');
+    expect(result.issues.some((issue) => issue.code === 'sanitize.malformed-override')).toBe(true);
+    expect(result.issues.some((issue) => issue.code === 'sanitize.control-char')).toBe(true);
+    expect(result.document.events[0]?.rawText).not.toContain(String.fromCharCode(0));
+  });
+
   it('validates without mutating and detects overlaps', () => {
     const doc = createDemoSubtitleDocument();
     doc.events[1]!.startMs = doc.events[0]!.endMs - 100;

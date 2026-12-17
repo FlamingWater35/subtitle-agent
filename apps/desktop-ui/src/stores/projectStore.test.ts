@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileRef, PlatformPorts, RecentProject } from '@subtitle-agent/platform-ports';
 import { useProjectStore } from './projectStore.js';
@@ -131,5 +132,109 @@ describe('recent sessions', () => {
     await useProjectStore.getState().openRecentProject({ ...recent, path: null });
 
     expect(openRecent).not.toHaveBeenCalled();
+  });
+});
+
+describe('draft media re-linking', () => {
+  it('reopens the source path and starts a fresh playback source for a restored draft', async () => {
+    const media = {
+      sourceUri: 'C:\\media\\episode-01.mkv',
+      playbackUrl: 'http://127.0.0.1:1/stream/old/token',
+      fileName: 'episode-01.mkv',
+      container: 'matroska',
+      videoCodec: 'hevc',
+      audioCodec: 'aac',
+      width: 1920,
+      height: 1080,
+      fps: 23.976,
+      durationMs: 60_000,
+      needsProxyRemux: true,
+      embeddedFontNames: [],
+      sceneBoundariesMs: [],
+    };
+    localStorage.setItem(
+      'subtitle-agent:draft:v1',
+      JSON.stringify({
+        version: 1,
+        projectName: 'Episode 01',
+        subtitleName: 'episode-01.ass',
+        fileName: media.fileName,
+        document: useProjectStore.getState().document,
+        glossary: [],
+        media,
+        touched: {},
+        savedAt: 1,
+      }),
+    );
+    const fromPath = vi.fn().mockResolvedValue(video);
+    const createPlaybackSource = vi.fn().mockResolvedValue({
+      url: 'http://127.0.0.1:2/stream/new/token',
+      tokenized: true,
+      mimeType: 'video/mp4',
+      release: async () => undefined,
+    });
+    const extractWaveform = vi.fn().mockResolvedValue([0.2, 0.5]);
+    useProjectStore.setState({
+      platform: {
+        files: { fromPath },
+        media: { createPlaybackSource, extractWaveform },
+        rag: { listSources: vi.fn().mockResolvedValue([]) },
+      } as unknown as PlatformPorts,
+    });
+
+    await useProjectStore.getState().resumeDraft();
+
+    expect(fromPath).toHaveBeenCalledWith(media.sourceUri);
+    expect(createPlaybackSource).toHaveBeenCalledWith(video);
+    expect(useProjectStore.getState().mediaFile).toEqual(video);
+    expect(useProjectStore.getState().media?.playbackUrl).toContain('/stream/new/');
+    expect(useProjectStore.getState().playbackUrl).toContain('/stream/new/');
+    localStorage.removeItem('subtitle-agent:draft:v1');
+  });
+
+  it('keeps the document when the browser cannot reopen a native path', async () => {
+    const media = {
+      sourceUri: 'blob:old',
+      playbackUrl: 'blob:old',
+      fileName: 'episode.mp4',
+      container: 'mp4',
+      videoCodec: 'h264',
+      audioCodec: 'aac',
+      width: 1280,
+      height: 720,
+      fps: 30,
+      durationMs: 10_000,
+      needsProxyRemux: false,
+      embeddedFontNames: [],
+      sceneBoundariesMs: [],
+    };
+    localStorage.setItem(
+      'subtitle-agent:draft:v1',
+      JSON.stringify({
+        version: 1,
+        projectName: 'Episode',
+        subtitleName: 'episode.ass',
+        fileName: media.fileName,
+        document: useProjectStore.getState().document,
+        glossary: [],
+        media,
+        touched: {},
+        savedAt: 1,
+      }),
+    );
+    useProjectStore.setState({
+      platform: {
+        files: { fromPath: vi.fn().mockResolvedValue(null) },
+        media: {},
+        rag: { listSources: vi.fn().mockResolvedValue([]) },
+      } as unknown as PlatformPorts,
+    });
+
+    await useProjectStore.getState().resumeDraft();
+
+    expect(useProjectStore.getState().media).not.toBeNull();
+    expect(useProjectStore.getState().mediaFile).toBeNull();
+    expect(useProjectStore.getState().playbackUrl).toBe('');
+    localStorage.removeItem('subtitle-agent:draft:v1');
   });
 });

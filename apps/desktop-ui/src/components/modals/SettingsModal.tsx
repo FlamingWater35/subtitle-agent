@@ -227,6 +227,9 @@ export function SettingsModal() {
           return;
         }
       } else {
+        // A key may already live in the OS keyring/web vault for a different preset.
+        // Refresh the shared readiness flag so the agent unlocks without re-entering it.
+        await settings.refreshKeyStatus();
         pushToast({
           title: 'Configuration saved',
           message: `${draft.name} · ${draft.modelId}`,

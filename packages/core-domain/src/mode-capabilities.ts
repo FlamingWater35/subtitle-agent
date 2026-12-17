@@ -16,7 +16,12 @@ export interface ModeCapabilities {
   upgradeHint: string;
 }
 
-const ASS_ONLY_TOOLS = ['manage_ass_styles', 'apply_ass_typesetting'] as const;
+const ASS_ONLY_TOOLS = [
+  'manage_ass_styles',
+  'list_fonts',
+  'apply_ass_typesetting',
+  'draw_ass_shape',
+] as const;
 const ALL_TOOLS = [
   'get_project_overview',
   'inspect_video_range',
@@ -27,6 +32,9 @@ const ALL_TOOLS = [
   'glossary_lookup',
   'glossary_upsert',
   'search_source_material',
+  'inspect_media_streams',
+  'load_embedded_subtitle',
+  'open_video_export',
   'create_checkpoint',
 ] as const;
 

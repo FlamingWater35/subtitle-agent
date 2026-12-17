@@ -71,6 +71,7 @@ interface SettingsState {
   updateCapabilities(patch: Partial<ProviderConfig['capabilities']>): void;
   setMaxSteps(value: number): void;
   setAutoApproveDestructive(value: boolean): void;
+  refreshKeyStatus(): Promise<void>;
   saveKey(key: string): Promise<boolean>;
   removeKey(): Promise<void>;
   testVision(): Promise<void>;
@@ -202,6 +203,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         tone: 'error',
       });
       return false;
+    }
+  },
+
+  async refreshKeyStatus() {
+    const platform = useProjectStore.getState().platform;
+    if (!platform) return;
+    try {
+      const hasKey = Boolean(await platform.secrets.get(get().config.apiKeyRef));
+      set({ hasKey, keyBackend: platform.secrets.backend });
+    } catch {
+      set({ hasKey: false });
     }
   },
 
