@@ -185,17 +185,6 @@ jobs:
         shell: bash
         run: find artifacts -maxdepth 5 -type f -printf '%p\n' | sort
 
-      - name: Generate release notes from CHANGELOG.md and built files
-        shell: bash
-        run: |
-          node scripts/release-notes.mjs \
-            --version="$VERSION" \
-            --tag="$TAG" \
-            --repo="$REPO" \
-            --assets-dir=artifacts \
-            --changes-file=artifacts/release-changes.md \
-            --out=release-notes.md
-
       - name: Generate updater latest.json
         shell: bash
         run: |
@@ -213,6 +202,17 @@ jobs:
         run: |
           find . -type f \( -iname '*.msi' -o -iname '*.exe' -o -iname '*.AppImage' -o -iname '*.deb' -o -iname '*.rpm' -o -iname '*.zip' -o -iname '*.tar.gz' -o -name 'latest.json' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Generate release notes from CHANGELOG.md and built files
+        shell: bash
+        run: |
+          node scripts/release-notes.mjs \
+            --version="$VERSION" \
+            --tag="$TAG" \
+            --repo="$REPO" \
+            --assets-dir=artifacts \
+            --changes-file=artifacts/release-changes.md \
+            --out=release-notes.md
 
       - name: Upload release-ready metadata
         uses: actions/upload-artifact@v4

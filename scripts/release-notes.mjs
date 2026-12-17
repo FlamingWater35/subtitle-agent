@@ -36,7 +36,6 @@ function collectFiles(directory) {
 }
 
 const files = collectFiles(assetsDir);
-const byName = new Map(files.map((file) => [file.name, file]));
 const pick = (pattern) => files.find((file) => pattern.test(file.name)) ?? null;
 
 const assets = {
@@ -81,10 +80,7 @@ const linuxTable = table([
   row('RPM package (.rpm)', assets.rpm),
   row('Portable (untar and run)', assets.linuxPortable),
 ]);
-const checksumFile = byName.get('SHA256SUMS.txt');
-const checksumLine = checksumFile
-  ? `Verify downloads with [\`SHA256SUMS.txt\`](${downloadUrl(checksumFile.name)}).`
-  : `Verify downloads with \`SHA256SUMS.txt\` attached to this release.`;
+const checksumLine = `Verify downloads with [\`SHA256SUMS.txt\`](${downloadUrl('SHA256SUMS.txt')}).`;
 const changes = readFileSync(changesFile, 'utf8').trim() || '_No changes were recorded._';
 
 const notes = [

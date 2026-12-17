@@ -78,7 +78,9 @@ describe('release notes script', () => {
     expect(notes).toContain('Debian package (.deb)');
     expect(notes).toContain('RPM package (.rpm)');
     expect(notes).toContain('Portable (untar and run)');
-    expect(notes).toContain('SHA256SUMS.txt');
+    expect(notes).toContain(
+      '[`SHA256SUMS.txt`](https://github.com/FlamingWater35/subtitle-agent/releases/download/v1.2.0/SHA256SUMS.txt)',
+    );
     expect(notes).toContain('## Changes');
     expect(notes).toContain('- feat(updater): add in-app updates (abc1234)');
   });
