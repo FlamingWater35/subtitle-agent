@@ -1,4 +1,4 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to Subtitle Agent are recorded here. Releases use this file as
 their source of truth; the release workflow appends commits since the previous tag
@@ -12,6 +12,8 @@ when a version section is missing.
 - feat(updater): add signed in-app updates (62b383a)
 - feat(release): automate changelog and Windows/Linux artifacts (1485a4c)
 - docs: document the 1.2.0 updater and release flow (13654f4)
+- fix(release): run portable packaging cross-platform and validate publish metadata (7b79fdc)
+- fix(release): link checksums from generated release notes (0f703c2)
 
 ## [1.1.0] - 2026-12-16
 
