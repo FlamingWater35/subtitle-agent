@@ -21,16 +21,16 @@ function touch(directory: string, name: string, content = ''): void {
 
 function sampleAssets(includeAppImage = true): string {
   const directory = tempDir();
-  touch(directory, 'Subtitle Agent_1.2.0_x64-setup.exe', 'exe');
-  touch(directory, 'Subtitle Agent_1.2.0_x64-setup.exe.sig', 'WINDOWS-SIG\n');
-  touch(directory, 'Subtitle Agent_1.2.0_x64_en-US.msi', 'msi');
+  touch(directory, 'Subtitle.Agent_1.2.0_x64-setup.exe', 'exe');
+  touch(directory, 'Subtitle.Agent_1.2.0_x64-setup.exe.sig', 'WINDOWS-SIG\n');
+  touch(directory, 'Subtitle.Agent_1.2.0_x64_en-US.msi', 'msi');
   touch(directory, 'Subtitle-Agent_1.2.0_windows-x64_portable.zip', 'zip');
   if (includeAppImage) {
-    touch(directory, 'Subtitle Agent_1.2.0_amd64.AppImage', 'appimage');
-    touch(directory, 'Subtitle Agent_1.2.0_amd64.AppImage.sig', 'LINUX-SIG\n');
+    touch(directory, 'Subtitle.Agent_1.2.0_amd64.AppImage', 'appimage');
+    touch(directory, 'Subtitle.Agent_1.2.0_amd64.AppImage.sig', 'LINUX-SIG\n');
   }
-  touch(directory, 'subtitle-agent_1.2.0_amd64.deb', 'deb');
-  touch(directory, 'subtitle-agent-1.2.0-1.x86_64.rpm', 'rpm');
+  touch(directory, 'Subtitle.Agent_1.2.0_amd64.deb', 'deb');
+  touch(directory, 'Subtitle.Agent-1.2.0-1.x86_64.rpm', 'rpm');
   touch(directory, 'Subtitle-Agent_1.2.0_linux-x64_portable.tar.gz', 'tar');
   touch(directory, 'SHA256SUMS.txt', 'checksums');
   return directory;
@@ -70,7 +70,7 @@ describe('release notes script', () => {
     expect(notes).toContain('### Linux');
     expect(notes).toContain('| Installer (NSIS) |');
     expect(notes).toContain(
-      'https://github.com/FlamingWater35/subtitle-agent/releases/download/v1.2.0/Subtitle%20Agent_1.2.0_x64-setup.exe',
+      'https://github.com/FlamingWater35/subtitle-agent/releases/download/v1.2.0/Subtitle.Agent_1.2.0_x64-setup.exe',
     );
     expect(notes).toContain('Installer (MSI)');
     expect(notes).toContain('Portable (unzip and run)');
@@ -128,7 +128,7 @@ describe('latest.json script', () => {
       signature: 'WINDOWS-SIG',
     });
     expect(manifest.platforms['windows-x86_64']?.url).toContain(
-      'Subtitle%20Agent_1.2.0_x64-setup.exe',
+      'Subtitle.Agent_1.2.0_x64-setup.exe',
     );
     expect(manifest.platforms['linux-x86_64']).toMatchObject({ signature: 'LINUX-SIG' });
     expect(manifest.platforms['linux-x86_64']?.url).toContain('.AppImage');
@@ -136,7 +136,7 @@ describe('latest.json script', () => {
 
   it('requires a signature for each updater artifact', () => {
     const assets = sampleAssets();
-    rmSync(path.join(assets, 'Subtitle Agent_1.2.0_x64-setup.exe.sig'));
+    rmSync(path.join(assets, 'Subtitle.Agent_1.2.0_x64-setup.exe.sig'));
     const result = runScript('latest-json.mjs', [
       '--version=1.2.0',
       `--assets-dir=${assets}`,
@@ -195,8 +195,22 @@ describe('checksum script', () => {
     const lines = readFileSync(output, 'utf8').trim().split(/\r?\n/);
     expect(lines.length).toBe(7);
     expect(lines.every((line) => /^[0-9a-f]{64}  [^/\\]+$/.test(line))).toBe(true);
-    expect(lines.some((line) => line.endsWith('  Subtitle Agent_1.2.0_x64-setup.exe'))).toBe(true);
+    expect(lines.some((line) => line.endsWith('  Subtitle.Agent_1.2.0_x64-setup.exe'))).toBe(true);
     const names = lines.map((line) => line.slice(66));
     expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right)));
+  });
+});
+
+describe('asset name normalization', () => {
+  it('replaces spaces with dots like the GitHub release API does', () => {
+    const assets = tempDir();
+    touch(assets, 'Subtitle Agent_1.2.0_x64-setup.exe', 'exe');
+    touch(assets, 'nested/Subtitle Agent_1.2.0_x64_en-US.msi', 'msi');
+    const result = runScript('normalize-release-assets.mjs', [`--assets-dir=${assets}`]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(path.join(assets, 'Subtitle.Agent_1.2.0_x64-setup.exe'), 'utf8')).toBe('exe');
+    expect(
+      readFileSync(path.join(assets, 'nested', 'Subtitle.Agent_1.2.0_x64_en-US.msi'), 'utf8'),
+    ).toBe('msi');
   });
 });

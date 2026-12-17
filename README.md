@@ -122,14 +122,16 @@ Get started from the [Releases page](https://github.com/FlamingWater35/subtitle-
 
 | File | What it is |
 | :--- | :--- |
-| `Subtitle Agent_<version>_x64-setup.exe` | Windows NSIS per-user installer (self-updates). |
-| `Subtitle Agent_<version>_x64_en-US.msi` | Windows MSI installer. |
+| `Subtitle.Agent_<version>_x64-setup.exe` | Windows NSIS per-user installer (self-updates). |
+| `Subtitle.Agent_<version>_x64_en-US.msi` | Windows MSI installer. |
 | `Subtitle-Agent_<version>_windows-x64_portable.zip` | Windows portable folder; unzip and run `Start Subtitle Agent.cmd`. |
-| `Subtitle Agent_<version>_amd64.AppImage` | Linux AppImage, single file (self-updates). |
-| `Subtitle Agent_<version>_amd64.deb`, `Subtitle Agent-<version>-1.x86_64.rpm` | Linux distribution packages. |
+| `Subtitle.Agent_<version>_amd64.AppImage` | Linux AppImage, single file (self-updates). |
+| `Subtitle.Agent_<version>_amd64.deb`, `Subtitle.Agent-<version>-1.x86_64.rpm` | Linux distribution packages. |
 | `Subtitle-Agent_<version>_linux-x64_portable.tar.gz` | Linux portable folder; untar and run `./start-subtitle-agent.sh`. |
 
 Portable launchers keep projects, settings, logs and cached media in the `data` folder beside the app, and do not self-update; Settings links to the latest release when one is available. Installers use the normal platform app-data folder. Each release includes `CHANGELOG.md`, `latest.json` (the signed update manifest) and `SHA256SUMS.txt`.
+
+GitHub turns spaces in uploaded asset names into dots, so release downloads use the dotted names shown above (local `tauri:build` outputs keep the spaces).
 
 **Requirements.** Windows 10/11 x64 with WebView2, or a Linux x64 desktop with WebKitGTK 4.1. Releases are published for Windows and Linux; macOS can still be built from source with the manual desktop workflow. FFmpeg and FFprobe are bundled with desktop releases.
 

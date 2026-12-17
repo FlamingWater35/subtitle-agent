@@ -185,6 +185,10 @@ jobs:
         shell: bash
         run: find artifacts -maxdepth 5 -type f -printf '%p\n' | sort
 
+      - name: Normalize asset names for GitHub releases
+        shell: bash
+        run: node scripts/normalize-release-assets.mjs --assets-dir=artifacts
+
       - name: Generate updater latest.json
         shell: bash
         run: |
