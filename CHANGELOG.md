@@ -16,6 +16,7 @@ when a version section is missing.
 - fix(release): link checksums from generated release notes (0f703c2)
 - fix(release): write bare-name checksums for downloads (ab0d238)
 - fix(build): scope FFmpeg source verification to the build target (6086384)
+- fix(release): normalize asset names before building release metadata (cb7ab38)
 
 ## [1.1.0] - 2026-12-16
 
