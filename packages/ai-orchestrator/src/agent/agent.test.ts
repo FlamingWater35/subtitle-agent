@@ -723,6 +723,28 @@ describe('agent loop', () => {
     expect(JSON.stringify(secondBody.messages)).toContain('"role":"tool"');
   });
 
+  it('reports successful request time and output speed in usage events', async () => {
+    const events: AgentRunEvent[] = [];
+    const result = await runAgent({
+      provider: config,
+      apiKey: '',
+      http: new MockHttp([() => contentResponse('Fast enough.')]),
+      systemPrompt: 'You are a subtitle editor.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Say done.' }] }],
+      tools: getToolsForMode('ass', false),
+      toolContext: createContext().context,
+      maxSteps: 4,
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.status).toBe('completed');
+    const usageEvent = events.find(
+      (event): event is Extract<AgentRunEvent, { type: 'usage' }> => event.type === 'usage',
+    );
+    expect(usageEvent?.requestMs).toBeGreaterThanOrEqual(1);
+    expect(usageEvent?.usage.outputTokens).toBe(5);
+    expect(usageEvent?.tokensPerSecond).toBeCloseTo(5 / (usageEvent!.requestMs / 1000));
+  });
+
   it('uses a 150-step default guard, caps at 300, and can be disabled', async () => {
     const { context } = createContext();
     const guards: Array<number | null> = [];

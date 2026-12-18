@@ -72,9 +72,18 @@ interface and falls back to a DOM overlay if JASSUB cannot initialize.
 
 The desktop video element is `crossOrigin="anonymous"` because the media server runs on
 an ephemeral `127.0.0.1` port separate from the app origin; without a CORS-clean video,
-JASSUB's `VideoFrame` path throws a tainted-source error. The preview also guards manual
-renders until JASSUB is ready and `readyState >= HAVE_CURRENT_DATA`, then re-renders on
-seek/edit/font-load events instead of relying on `requestVideoFrameCallback`.
+JASSUB's `VideoFrame` path throws a tainted-source error. The preview guards manual
+renders until JASSUB is ready and `readyState >= HAVE_CURRENT_DATA`. Video playback is
+driven by `requestVideoFrameCallback` when available (rAF fallback) and deduplicated by
+video time, so a 165 Hz display does not repaint the same 24 fps frame repeatedly. Seeks
+and pauses repaint once; document edits call the worker's `setTrack` to replace the
+libass track in place, preserving the warm worker and loaded fonts. Font-list changes
+still rebuild the worker.
+
+**Playback stays off the render hot path.** Only `TransportTime`, `VideoScrubber` and the
+waveform playhead subscribe to the 22 Hz `currentMs` updates. `PlayerStage` uses a store
+subscription for external seeks, and `SubtitleGrid`/`Timeline` subscribe to the active
+cue id so they re-render at cue boundaries instead of every tick.
 
 Both scrub surfaces share one seek path in `PlayerStage`: each drag previews the time in
 the store and seeks the `<video>` at a throttled ~12 Hz while the pointer is down, then
@@ -114,8 +123,11 @@ disappears after the upgrade.
 sheets deduplicate nine frames into one image, queries paginate at 50 lines, glossary
 injection is batch-scoped, frame images are JPEG-capped at a 1280 px long edge by
 default, earlier-turn images are pruned before each new request, and long runs compact
-old tool payloads. Anthropic requests cache the system prompt and tool schema. The UI
-shows token and cost telemetry per run.
+old tool payloads. Anthropic requests cache the system prompt and tool schema. The agent
+footer shows total tokens, output token speed (output tokens over accumulated successful
+request time, excluding retry waits), and prompt-cache hit percentage (cached input
+tokens divided by reported input tokens, with Anthropic cache reads/writes folded into
+input; a dash means the provider did not report cache usage).
 
 **Updates are a port, not a UI special case.** `UpdaterPort` has one desktop adapter
 and one browser adapter. The browser always reports "not self-updatable" and links to
@@ -424,11 +436,12 @@ pass**:
 - Complete domain core, 3 provider adapters, tool loop, browser adapter, Tauri host,
   web UI, docs, unit tests, and Playwright demo flows.
 - JASSUB is the primary renderer: it attaches to real `<video>` elements and uses
-  canvas-only manual rendering for the deterministic demo stage. Video mode also drives
-  manual rendering on seeks, document edits, and playback frames because
-  `requestVideoFrameCallback` is unreliable for paused/seeking WebView2 video; the paused
-  preview therefore matches the current ASS document. A typographic DOM overlay is the
-  fallback when WebGL/workers/WASM are unavailable or a render fails.
+  canvas-only manual rendering for the deterministic demo stage. Video mode repaints on
+  seeks and pauses, drives playback with `requestVideoFrameCallback` (rAF fallback) with
+  duplicate-time suppression, and updates the libass track in place on document edits
+  without rebuilding the worker. The paused preview therefore matches the current ASS
+  document. A typographic DOM overlay is the fallback when WebGL/workers/WASM are
+  unavailable or a render fails.
 - The Rust host implements tokenized range streaming, system/embedded font resolution,
   FFprobe metadata, frame/contact-sheet/waveform extraction, frame-render verification,
   OS keyring secrets, and SQLite FTS5 source search.

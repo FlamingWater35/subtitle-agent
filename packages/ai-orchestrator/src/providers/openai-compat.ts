@@ -192,7 +192,14 @@ export class OpenAiCompatibleProvider implements ProviderAdapter {
     const toolCalls = (choice.message?.tool_calls ?? []).map(parseToolCall);
     const usage = mapUsage(response.data.usage);
     const finish = mapFinish(choice.finish_reason, toolCalls.length > 0);
-    return { text, toolCalls, finishReason: finish, usage, raw: response.data };
+    return {
+      text,
+      toolCalls,
+      finishReason: finish,
+      usage,
+      raw: response.data,
+      latencyMs: response.latencyMs,
+    };
   }
 }
 

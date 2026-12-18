@@ -97,6 +97,8 @@ export interface ChatResponse {
   finishReason: 'stop' | 'tool_calls' | 'length' | 'content_filter' | 'error';
   usage: TokenUsage;
   raw?: unknown;
+  /** Wall time of the final successful provider request, excluding retry waits. */
+  latencyMs?: number;
 }
 
 export interface ProviderAdapter {

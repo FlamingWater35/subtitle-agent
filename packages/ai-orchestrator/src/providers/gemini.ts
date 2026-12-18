@@ -202,6 +202,7 @@ export class GeminiProvider implements ProviderAdapter {
       finishReason: finish,
       usage: mapUsage(response.data.usageMetadata),
       raw: response.data,
+      latencyMs: response.latencyMs,
     };
   }
 }

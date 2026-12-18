@@ -13,6 +13,7 @@ export interface JsonResponse<T> {
   status: number;
   headers: Record<string, string>;
   data: T;
+  latencyMs: number;
 }
 
 function extractErrorMessage(data: unknown): string {
@@ -43,6 +44,7 @@ export async function postJson<T>(
   options: JsonRequestOptions,
 ): Promise<JsonResponse<T>> {
   return withRetry(async () => {
+    const started = Date.now();
     let response;
     try {
       response = await http.request(url, {
@@ -100,7 +102,12 @@ export async function postJson<T>(
       });
     }
 
-    return { status: response.status, headers: response.headers, data: data as T };
+    return {
+      status: response.status,
+      headers: response.headers,
+      data: data as T,
+      latencyMs: Math.max(1, Date.now() - started),
+    };
   }, { ...options.retry, signal: options.signal });
 }
 

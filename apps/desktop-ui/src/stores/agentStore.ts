@@ -206,6 +206,8 @@ interface AgentState {
   error: string | null;
   status: AgentRunStatus | null;
   usage: TokenUsage | null;
+  /** Sum of successful provider request durations for the current run. */
+  requestMs: number;
   steps: number;
   pendingApproval: AgentApproval | null;
   approvalBusy: boolean;
@@ -296,6 +298,8 @@ async function executeRun(
       pendingApproval: null,
       approvalBusy: false,
       contextNotice: null,
+      usage: null,
+      requestMs: 0,
     });
   } else {
     const userItem: AgentItem = { id: itemId('user'), kind: 'user', text };
@@ -309,6 +313,8 @@ async function executeRun(
       pendingApproval: null,
       approvalBusy: false,
       contextNotice: null,
+      usage: null,
+      requestMs: 0,
       lastPrompt: text,
     }));
   }
@@ -408,7 +414,11 @@ async function executeRun(
             break;
           }
           case 'usage': {
-            set({ usage: event.cumulative, retryNotice: null });
+            set((state) => ({
+              usage: event.cumulative,
+              requestMs: state.requestMs + event.requestMs,
+              retryNotice: null,
+            }));
             break;
           }
           case 'error': {
@@ -509,6 +519,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   error: null,
   status: null,
   usage: null,
+  requestMs: 0,
   steps: 0,
   pendingApproval: null,
   approvalBusy: false,
@@ -541,6 +552,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       error: null,
       status: null,
       usage: null,
+      requestMs: 0,
       steps: 0,
       pendingApproval: null,
       approvalBusy: false,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AgentErrorNotice, AgentRetryNotice } from './AgentPanel.js';
+import { AgentErrorNotice, AgentRetryNotice, AgentUsageStats } from './AgentPanel.js';
 
 describe('agent request notices', () => {
   it('shows the retry attempt, wait, and reason to the user', () => {
@@ -29,5 +29,17 @@ describe('agent request notices', () => {
     expect(html).toContain('Request failed');
     expect(html).toContain('Authentication failed for OpenRouter');
     expect(html).toContain('Retry');
+  });
+
+  it('shows token speed and cache hit in the agent footer', () => {
+    const html = renderToStaticMarkup(
+      <AgentUsageStats
+        usage={{ inputTokens: 1000, outputTokens: 50, cachedInputTokens: 250, totalTokens: 1050 }}
+        requestMs={2500}
+      />,
+    );
+    expect(html).toContain('1,050 tokens');
+    expect(html).toContain('20.0 tok/s');
+    expect(html).toContain('Cache 25%');
   });
 });

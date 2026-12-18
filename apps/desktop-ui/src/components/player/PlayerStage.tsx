@@ -18,7 +18,7 @@ import { PositionEditor } from './PositionEditor.js';
 import { DrawingOverlay } from './DrawingOverlay.js';
 import { JassubPreview, type JassubStatus } from './JassubPreview.js';
 import { Timeline } from './Timeline.js';
-import { beginPointerDrag } from '../../lib/pointer-drag.js';
+import { TransportTime, VideoScrubber } from './PlaybackControls.js';
 
 function DemoScene() {
   return (
@@ -45,7 +45,6 @@ export function PlayerStage() {
   const document = useProjectStore((state) => state.document);
   const playbackUrl = useProjectStore((state) => state.playbackUrl);
   const fileName = useProjectStore((state) => state.fileName);
-  const currentMs = usePlaybackStore((state) => state.currentMs);
   const durationMs = usePlaybackStore((state) => state.durationMs);
   const playing = usePlaybackStore((state) => state.playing);
   const rate = usePlaybackStore((state) => state.rate);
@@ -64,12 +63,8 @@ export function PlayerStage() {
   const seekTimerRef = useRef<number | null>(null);
   const seekRetryRef = useRef(0);
   const previewingRef = useRef(false);
-  const resumeAfterScrubRef = useRef(false);
   const previewSeekAtRef = useRef(0);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
-  const [dragMs, setDragMs] = useState<number | null>(null);
-  const dragMsRef = useRef<number | null>(null);
   const [jassubStatus, setJassubStatus] = useState<JassubStatus>('loading');
   const [videoReady, setVideoReady] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
@@ -167,10 +162,6 @@ export function PlayerStage() {
   }, [playbackUrl]);
 
   useEffect(() => {
-    return () => dragCleanupRef.current?.();
-  }, []);
-
-  useEffect(() => {
     const element = stageRef.current;
     if (!element) return;
     const observer = new ResizeObserver((entries) => {
@@ -228,16 +219,21 @@ export function PlayerStage() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || synthetic) return;
-    if (seekTargetRef.current !== null) return;
-    const target = currentMs / 1000;
-    if (Number.isFinite(target) && Math.abs(video.currentTime - target) > 0.22) {
-      seekTargetRef.current = currentMs;
-      seekRetryRef.current = 0;
-      applyVideoSeek(video, currentMs);
-      if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
-      seekTimerRef.current = window.setTimeout(settleSeek, 1500);
-    }
-  }, [currentMs, synthetic, playbackUrl]);
+    // Subscribe instead of selecting currentMs in this component: playback time
+    // updates ~22 times a second and must not re-render the whole stage.
+    return usePlaybackStore.subscribe((state, previous) => {
+      if (state.currentMs === previous.currentMs) return;
+      if (seekTargetRef.current !== null) return;
+      const target = state.currentMs / 1000;
+      if (Number.isFinite(target) && Math.abs(video.currentTime - target) > 0.22) {
+        seekTargetRef.current = state.currentMs;
+        seekRetryRef.current = 0;
+        applyVideoSeek(video, state.currentMs);
+        if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+        seekTimerRef.current = window.setTimeout(settleSeek, 1500);
+      }
+    });
+  }, [synthetic, playbackUrl]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -249,16 +245,8 @@ export function PlayerStage() {
   const fps = media?.fps || 24;
   const frameMs = 1000 / fps;
 
-  const timeFromPointer = (clientX: number, element: HTMLElement): number | null => {
-    const rect = element.getBoundingClientRect();
-    const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    return fraction * durationMs;
-  };
-
   const resolution = media ? `${media.width} × ${media.height}` : '1920 × 1080';
   const fpsLabel = media?.fps ? media.fps.toFixed(3) : '23.976';
-  const displayMs = dragMs ?? currentMs;
-  const progress = durationMs > 0 ? Math.min(100, (displayMs / durationMs) * 100) : 0;
 
   const ticks = useMemo(() => [0, 0.25, 0.5, 0.75, 1], []);
 
@@ -323,8 +311,6 @@ export function PlayerStage() {
 
         <JassubPreview
           document={document}
-          currentMs={currentMs}
-          playing={playing}
           synthetic={synthetic}
           videoRef={videoRef}
           videoReady={videoReady}
@@ -351,8 +337,9 @@ export function PlayerStage() {
               className="transport__btn"
               aria-label="Step back one frame"
               onClick={() => {
-                usePlaybackStore.getState().pause();
-                seekTo(currentMs - frameMs, false);
+                const state = usePlaybackStore.getState();
+                state.pause();
+                seekTo(state.currentMs - frameMs, false);
               }}
             >
               <SkipBack />
@@ -370,15 +357,14 @@ export function PlayerStage() {
               className="transport__btn"
               aria-label="Step forward one frame"
               onClick={() => {
-                usePlaybackStore.getState().pause();
-                seekTo(currentMs + frameMs, false);
+                const state = usePlaybackStore.getState();
+                state.pause();
+                seekTo(state.currentMs + frameMs, false);
               }}
             >
               <SkipForward />
             </button>
-            <span className="transport__time mono">
-              {formatDuration(displayMs)} <span>/ {formatDuration(durationMs)}</span>
-            </span>
+            <TransportTime durationMs={durationMs} />
             <span className="transport__spacer" />
             <button
               type="button"
@@ -420,52 +406,12 @@ export function PlayerStage() {
             </button>
           </div>
 
-          <div
-            className="scrub"
-            role="slider"
-            aria-label="Playhead"
-            aria-valuemin={0}
-            aria-valuemax={durationMs}
-            aria-valuenow={Math.round(displayMs)}
-            aria-valuetext={formatDuration(displayMs)}
-            tabIndex={0}
-            onPointerDown={(event) => {
-              resumeAfterScrubRef.current = usePlaybackStore.getState().playing;
-              previewSeekAtRef.current = 0;
-              const rail = event.currentTarget;
-              dragCleanupRef.current?.();
-              dragCleanupRef.current = beginPointerDrag(event, {
-                onMove(clientX) {
-                  const next = timeFromPointer(clientX, rail);
-                  if (next === null) return;
-                  dragMsRef.current = next;
-                  setDragMs(next);
-                  previewSeek(next);
-                },
-                onEnd(clientX, cancelled) {
-                  dragCleanupRef.current = null;
-                  const next = dragMsRef.current ?? timeFromPointer(clientX, rail);
-                  dragMsRef.current = null;
-                  setDragMs(null);
-                  if (cancelled) usePlaybackStore.getState().pause();
-                  if (next !== null) seekTo(next, cancelled ? false : resumeAfterScrubRef.current);
-                },
-              });
-              const next = timeFromPointer(event.clientX, rail);
-              dragMsRef.current = next;
-              setDragMs(next);
-              if (next !== null) previewSeek(next);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') seekTo(currentMs - frameMs, false);
-              if (event.key === 'ArrowRight') seekTo(currentMs + frameMs, false);
-            }}
-          >
-            <div className="scrub__rail">
-              <div className="scrub__fill" style={{ width: `${progress}%` }} />
-            </div>
-            <div className="scrub__knob" style={{ left: `${progress}%` }} />
-          </div>
+          <VideoScrubber
+            durationMs={durationMs}
+            frameMs={frameMs}
+            onPreviewSeek={previewSeek}
+            onSeek={seekTo}
+          />
           <div className="transport__time" style={{ fontSize: '0.5rem', marginLeft: 0, color: '#566072' }}>
             {ticks.map((tick) => (
               <span

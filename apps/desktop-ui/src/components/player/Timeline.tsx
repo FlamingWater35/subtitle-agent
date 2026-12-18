@@ -12,7 +12,6 @@ interface TimelineProps {
 
 export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
   const document = useProjectStore((state) => state.document);
-  const currentMs = usePlaybackStore((state) => state.currentMs);
   const durationMs = usePlaybackStore((state) => state.durationMs);
   const playing = usePlaybackStore((state) => state.playing);
   const storedWaveform = usePlaybackStore((state) => state.waveform);
@@ -33,15 +32,48 @@ export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
     };
   }, []);
 
-  const waveform = storedWaveform.length > 0 ? storedWaveform : demoWaveform(190);
-  const displayMs = dragMs ?? currentMs;
+  const waveform = useMemo(
+    () => (storedWaveform.length > 0 ? storedWaveform : demoWaveform(190)),
+    [storedWaveform],
+  );
   const span = Math.max(1, durationMs);
-  const activeId = useMemo(() => {
+  // Selecting the active cue id makes this component re-render only at cue
+  // boundaries, not on every 22 Hz playhead update.
+  const activeId = usePlaybackStore((state) => {
     const active = document.events.find(
-      (event) => event.startMs <= displayMs && event.endMs > displayMs,
+      (event) => event.startMs <= state.currentMs && event.endMs > state.currentMs,
     );
     return active?.id ?? null;
-  }, [document.events, displayMs]);
+  });
+  const bars = useMemo(
+    () =>
+      waveform.map((value, index) => {
+        const height = Math.max(2, value * 34);
+        const speaking = value > 0.25;
+        return (
+          <span
+            className={`wave__bar${speaking ? ' wave__bar--speech' : ''}`}
+            key={index}
+            style={{ height: `${height}px` }}
+          />
+        );
+      }),
+    [waveform],
+  );
+  const cues = useMemo(
+    () =>
+      document.events.map((event) => (
+        <div
+          className={`wave__cue${event.id === activeId ? ' wave__cue--active' : ''}`}
+          key={event.id}
+          style={{
+            left: `${(event.startMs / span) * 100}%`,
+            width: `${Math.max(0.18, ((event.endMs - event.startMs) / span) * 100)}%`,
+          }}
+        />
+      )),
+    [activeId, document.events, span],
+  );
 
   const msAt = (clientX: number): number | null => {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -117,35 +149,22 @@ export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
           if (next !== null) preview(next);
         }}
       >
-        {document.events.map((event) => (
-          <div
-            className={`wave__cue${event.id === activeId ? ' wave__cue--active' : ''}`}
-            key={event.id}
-            style={{
-              left: `${(event.startMs / span) * 100}%`,
-              width: `${Math.max(0.18, ((event.endMs - event.startMs) / span) * 100)}%`,
-            }}
-          />
-        ))}
-        <div className="wave__bars">
-          {waveform.map((value, index) => {
-            const height = Math.max(2, value * 34);
-            const speaking = value > 0.25;
-            return (
-              <span
-                className={`wave__bar${speaking ? ' wave__bar--speech' : ''}`}
-                key={index}
-                style={{ height: `${height}px` }}
-              />
-            );
-          })}
-        </div>
-        <div
-          className="wave__playhead"
-          style={{ left: `${Math.min(100, (displayMs / span) * 100)}%` }}
-        />
+        {cues}
+        <div className="wave__bars">{bars}</div>
+        <WavePlayhead span={span} dragMs={dragMs} />
         <span className="wave__label">AUDIO PEAKS · 8 kHz MONO</span>
       </div>
     </div>
+  );
+}
+
+function WavePlayhead({ span, dragMs }: { span: number; dragMs: number | null }) {
+  const currentMs = usePlaybackStore((state) => state.currentMs);
+  const displayMs = dragMs ?? currentMs;
+  return (
+    <div
+      className="wave__playhead"
+      style={{ left: `${Math.min(100, (displayMs / span) * 100)}%` }}
+    />
   );
 }

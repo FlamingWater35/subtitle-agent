@@ -18,7 +18,6 @@ export function SubtitleGrid() {
   const addLine = useProjectStore((state) => state.addLine);
   const importSubtitle = useProjectStore((state) => state.importSubtitle);
   const deleteSelected = useProjectStore((state) => state.deleteSelected);
-  const currentMs = usePlaybackStore((state) => state.currentMs);
   const [query, setQuery] = useState('');
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(VIEWPORT_FALLBACK);
@@ -71,8 +70,12 @@ export function SubtitleGrid() {
   const visible = filtered.slice(start, end);
   const selected = new Set(selectedIds);
 
-  const activeVisible = document.events.find(
-    (event) => event.startMs <= currentMs && event.endMs > currentMs,
+  // Return only the active cue id from the store so the virtualized grid
+  // re-renders when playback crosses a cue boundary, not on every time tick.
+  const playingEventId = usePlaybackStore((state) =>
+    document.events.find(
+      (event) => event.startMs <= state.currentMs && event.endMs > state.currentMs,
+    )?.id ?? null,
   );
 
   return (
@@ -182,7 +185,7 @@ export function SubtitleGrid() {
               const index = start + offset;
               const isSelected = selected.has(event.id);
               const isAgent = event.lastModifiedBy === 'agent' || Boolean(useProjectStore.getState().touched[event.id]);
-              const isPlaying = event.id === activeVisible?.id;
+              const isPlaying = event.id === playingEventId;
               const styleName = event.style;
               const styleClass =
                 styleName === 'Sign'

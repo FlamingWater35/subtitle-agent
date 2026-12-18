@@ -59,7 +59,12 @@ describe('OpenAI-compatible adapter', () => {
             finish_reason: 'tool_calls',
           },
         ],
-        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 4,
+          total_tokens: 14,
+          prompt_tokens_details: { cached_tokens: 4 },
+        },
       }),
     );
     const provider = new OpenAiCompatibleProvider(openAiConfig, http, 'secret');
@@ -91,6 +96,8 @@ describe('OpenAI-compatible adapter', () => {
     expect(response.toolCalls[0]).toMatchObject({ id: 'call_1', name: 'query_subtitles', arguments: { limit: 5 } });
     expect(response.finishReason).toBe('tool_calls');
     expect(response.usage.totalTokens).toBe(14);
+    expect(response.usage.cachedInputTokens).toBe(4);
+    expect(response.latencyMs).toBeGreaterThanOrEqual(1);
   });
 
   it('converts tool messages with images into a follow-up user turn', async () => {
@@ -142,7 +149,12 @@ describe('Anthropic adapter', () => {
           { type: 'tool_use', id: 'tu_1', name: 'query_subtitles', input: { limit: 2 } },
         ],
         stop_reason: 'tool_use',
-        usage: { input_tokens: 20, output_tokens: 8 },
+        usage: {
+          input_tokens: 20,
+          output_tokens: 8,
+          cache_read_input_tokens: 30,
+          cache_creation_input_tokens: 10,
+        },
       }),
     );
     const config = createProviderConfig('anthropic', { baseUrl: 'https://api.anthropic.test', modelId: 'claude-test' });
@@ -163,7 +175,9 @@ describe('Anthropic adapter', () => {
     expect(body.tools[0].input_schema).toBeDefined();
     expect(body.tools[0].cache_control).toEqual({ type: 'ephemeral' });
     expect(response.toolCalls[0]).toMatchObject({ id: 'tu_1', name: 'query_subtitles', arguments: { limit: 2 } });
-    expect(response.usage.totalTokens).toBe(28);
+    expect(response.usage.inputTokens).toBe(60);
+    expect(response.usage.cachedInputTokens).toBe(30);
+    expect(response.usage.totalTokens).toBe(68);
   });
 
   it('converts image data URLs into base64 source blocks', async () => {

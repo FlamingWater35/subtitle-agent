@@ -22,6 +22,7 @@ import {
   PROMPT_TEMPLATES,
   isTemplateEnabled,
   type PromptTemplate,
+  type TokenUsage,
 } from '@subtitle-agent/ai-orchestrator';
 import {
   useAgentStore,
@@ -32,7 +33,7 @@ import {
 import { useProjectStore } from '../../stores/projectStore.js';
 import { useSettingsStore } from '../../stores/settingsStore.js';
 import { useUiStore } from '../../stores/uiStore.js';
-import { formatDuration } from '../../lib/format.js';
+import { computeUsageStats } from '../../lib/usage-stats.js';
 import { Markdown } from './Markdown.js';
 
 function StatusIcon({ status }: { status: AgentToolView['status'] }) {
@@ -295,6 +296,7 @@ export function AgentPanel() {
   const status = useAgentStore((state) => state.status);
   const error = useAgentStore((state) => state.error);
   const usage = useAgentStore((state) => state.usage);
+  const requestMs = useAgentStore((state) => state.requestMs);
   const pendingApproval = useAgentStore((state) => state.pendingApproval);
   const approvalBusy = useAgentStore((state) => state.approvalBusy);
   const approvePending = useAgentStore((state) => state.approvePending);
@@ -585,16 +587,35 @@ export function AgentPanel() {
             )}
           </div>
         </div>
-        <div className="msg__meta" style={{ marginTop: 5, justifyContent: 'space-between' }}>
+        <div
+          className="msg__meta"
+          style={{ marginTop: 5, justifyContent: 'space-between', flexWrap: 'wrap' }}
+        >
           <span>
             {status === 'needs_approval' ? 'Paused · approval required' : running ? 'Running' : ready ? 'Vision + tools ready' : 'Read-only until a model is connected'}
           </span>
-          <span>
-            {usage?.totalTokens ? `${usage.totalTokens.toLocaleString()} tokens` : `${formatDuration(0)} · 0 tokens`}
-          </span>
+          <AgentUsageStats usage={usage} requestMs={requestMs} />
         </div>
       </div>
       {lightbox ? <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} /> : null}
     </div>
+  );
+}
+
+export function AgentUsageStats({
+  usage,
+  requestMs,
+}: {
+  usage: TokenUsage | null;
+  requestMs: number;
+}) {
+  const stats = computeUsageStats(usage, requestMs);
+  return (
+    <span
+      className="agent-usage-stats"
+      title="Output tokens per second over successful request time (retry waits excluded). Cache hit is the share of input tokens served from the provider prompt cache."
+    >
+      {stats.tokens} · {stats.speed ?? '— tok/s'} · {stats.cache}
+    </span>
   );
 }

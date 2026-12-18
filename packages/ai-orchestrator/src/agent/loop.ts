@@ -60,6 +60,9 @@ export type AgentRunEvent =
       type: 'usage';
       usage: TokenUsage;
       cumulative: TokenUsage;
+      /** Time spent in the successful model request(s); retry waits are excluded. */
+      requestMs: number;
+      tokensPerSecond: number | null;
     }
   | { type: 'approval_required'; reason: string; tool: AgentToolEvent }
   | {
@@ -106,7 +109,12 @@ function addUsage(total: TokenUsage, usage: TokenUsage, config: ProviderConfig):
   const next: TokenUsage = {
     inputTokens: total.inputTokens + usage.inputTokens,
     outputTokens: total.outputTokens + usage.outputTokens,
-    cachedInputTokens: (total.cachedInputTokens ?? 0) + (usage.cachedInputTokens ?? 0),
+    ...(total.cachedInputTokens !== undefined || usage.cachedInputTokens !== undefined
+      ? {
+          cachedInputTokens:
+            (total.cachedInputTokens ?? 0) + (usage.cachedInputTokens ?? 0),
+        }
+      : {}),
     totalTokens: total.totalTokens + usage.totalTokens,
   };
   next.estimatedCostUsd = estimateCostUsd(config, next.inputTokens, next.outputTokens);
@@ -209,6 +217,7 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
         messages = ensureImageBudget(messages, input.provider.capabilities.maxImagesPerTurn);
       }
 
+      const requestStarted = Date.now();
       const response = await provider.chat({
         messages,
         tools: schemas,
@@ -224,11 +233,14 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
             message: info.message,
           }),
       });
+      const requestMs = Math.max(1, response.latencyMs ?? Date.now() - requestStarted);
+      const tokensPerSecond =
+        response.usage.outputTokens > 0 ? response.usage.outputTokens / (requestMs / 1000) : null;
 
       if (input.signal?.aborted) return finish('aborted', 'Run stopped by the user.');
 
       cumulative = addUsage(cumulative, response.usage, input.provider);
-      emit({ type: 'usage', usage: response.usage, cumulative });
+      emit({ type: 'usage', usage: response.usage, cumulative, requestMs, tokensPerSecond });
 
       const assistant: ChatMessage = {
         role: 'assistant',

@@ -29,6 +29,7 @@ interface AnthropicResponse {
     input_tokens?: number;
     output_tokens?: number;
     cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
   };
   error?: { message?: string };
 }
@@ -116,7 +117,11 @@ function toAnthropicMessages(messages: readonly ChatMessage[]): {
 }
 
 function mapUsage(usage: AnthropicResponse['usage']): TokenUsage {
-  const inputTokens = usage?.input_tokens ?? 0;
+  const cacheRead = usage?.cache_read_input_tokens ?? 0;
+  const cacheCreation = usage?.cache_creation_input_tokens ?? 0;
+  // Anthropic reports cache reads/writes outside input_tokens. Fold them in so
+  // total input and cache-hit percentages have the same meaning as OpenAI/Gemini.
+  const inputTokens = (usage?.input_tokens ?? 0) + cacheRead + cacheCreation;
   const outputTokens = usage?.output_tokens ?? 0;
   return {
     inputTokens,
@@ -226,6 +231,7 @@ export class AnthropicProvider implements ProviderAdapter {
       finishReason: finish,
       usage: mapUsage(response.data.usage),
       raw: response.data,
+      latencyMs: response.latencyMs,
     };
   }
 }

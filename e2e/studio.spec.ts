@@ -58,6 +58,44 @@ test.describe('launcher and demo workspace', () => {
     await expect(row).toContainText('Then why does it sound like goodbye?');
   });
 
+  test('updates the libass preview in place when a line changes', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+    await expect(page.getByText('LIBASS', { exact: true })).toBeVisible();
+    await expect(page.locator('canvas.stage__jassub')).toHaveCount(1);
+
+    const wave = page.locator('.wave').first();
+    const box = await wave.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.click(box.x + box.width * (11.5 / 41.5), box.y + box.height / 2);
+    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      (globalThis as { __previewCanvas?: Element }).__previewCanvas =
+        document.querySelector('canvas.stage__jassub') ?? undefined;
+    });
+    const before = await page.locator('.stage').screenshot();
+
+    const row = page.locator('.grid__row', { hasText: 'Then why' });
+    await row.click();
+    const editor = page.getByRole('textbox', { name: /Text \/ override tags/ });
+    await editor.fill('Then why are you leaving?');
+    await expect(row).toContainText('Then why are you leaving?');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            document.querySelector('canvas.stage__jassub') ===
+            (globalThis as { __previewCanvas?: Element }).__previewCanvas,
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(async () => (await page.locator('.stage').screenshot()).equals(before))
+      .toBe(false);
+  });
+
   test('opens export and settings dialogs from the workspace', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /open the demo project/i }).click();

@@ -3266,6 +3266,11 @@ body.is-scrubbing * {
   color: #505969;
 }
 
+.agent-usage-stats {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .tool {
   border: 1px solid #252b36;
   border-radius: 7px;

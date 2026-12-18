@@ -25,6 +25,9 @@ when a version section is missing.
 - Run guard setting: 150 steps by default, adjustable up to 300, with an enable/disable
   toggle in Settings. Disabling it lets a run continue until the agent finishes or the
   user presses Stop. The old saved 25-step default migrates to 150.
+- Agent footer telemetry now shows output token speed and provider prompt-cache hit
+  percentage beside the run's token total. Anthropic cache reads and writes are counted
+  as input tokens; providers that do not report cache usage show a dash.
 
 ### Changed
 
@@ -47,6 +50,10 @@ when a version section is missing.
   verification and color sampling now run on blocking worker threads instead of the
   desktop UI thread; agent chat items are memoized and streaming no longer restarts a
   smooth-scroll animation on every tool update.
+- Playback no longer re-renders the video stage, subtitle grid and timeline on every
+  playhead tick. Only the time readout, scrubber and waveform playhead subscribe to
+  high-frequency time updates; JASSUB skips duplicate video frames and replaces its
+  libass track in place when subtitles change, keeping the warm worker and loaded fonts.
 
 ## [1.3.0] - 2026-12-17
 
