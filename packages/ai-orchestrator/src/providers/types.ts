@@ -79,6 +79,16 @@ export interface ChatRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   onTextDelta?: (delta: string) => void;
+  /** Reports a failed request before the HTTP layer waits and tries again. */
+  onRetry?: (info: ProviderRetryInfo) => void;
+}
+
+export interface ProviderRetryInfo {
+  /** The 1-based attempt that just failed. */
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  message: string;
 }
 
 export interface ChatResponse {
@@ -105,10 +115,17 @@ export class ProviderError extends Error {
   readonly retryable: boolean;
   readonly provider: string;
   readonly detail?: string;
+  readonly retryAfterMs?: number;
 
   constructor(
     message: string,
-    options: { status?: number; retryable?: boolean; provider?: string; detail?: string } = {},
+    options: {
+      status?: number;
+      retryable?: boolean;
+      provider?: string;
+      detail?: string;
+      retryAfterMs?: number;
+    } = {},
   ) {
     super(message);
     this.name = 'ProviderError';
@@ -116,6 +133,7 @@ export class ProviderError extends Error {
     this.retryable = options.retryable ?? false;
     this.provider = options.provider ?? 'unknown';
     this.detail = options.detail;
+    this.retryAfterMs = options.retryAfterMs;
   }
 }
 

@@ -155,6 +155,183 @@ test.describe('launcher and demo workspace', () => {
     await page.keyboard.press('Escape');
   });
 
+  test('keeps transport controls below the video and wraps the quick actions', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const stage = await page.locator('.stage').boundingBox();
+    const controls = await page.locator('.stage__controls').boundingBox();
+    expect(stage).not.toBeNull();
+    expect(controls).not.toBeNull();
+    if (!stage || !controls) return;
+    expect(controls.y).toBeGreaterThanOrEqual(stage.y + stage.height - 1);
+
+    const bar = page.locator('.quickbar');
+    const box = await bar.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    const layout = await bar.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      flexWrap: getComputedStyle(element).flexWrap,
+      overflowX: getComputedStyle(element).overflowX,
+    }));
+    expect(layout.flexWrap).toBe('wrap');
+    expect(layout.overflowX).toBe('visible');
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth + 1);
+
+    const buttons = bar.locator('button');
+    const count = await buttons.count();
+    expect(count).toBeGreaterThan(5);
+    for (let index = 0; index < count; index += 1) {
+      const button = await buttons.nth(index).boundingBox();
+      expect(button).not.toBeNull();
+      if (!button) continue;
+      expect(button.x).toBeGreaterThanOrEqual(box.x - 1);
+      expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width + 1);
+      expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height + 1);
+    }
+  });
+
+  test('collapses quick prompts and fills the composer with the combined translation template', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    const panel = page.locator('#quick-prompts-panel');
+    await expect(panel.locator('.template')).toHaveCount(7);
+    await page.getByRole('button', { name: 'Collapse quick prompts' }).click();
+    await expect(panel).toHaveCount(0);
+    const expand = page.getByRole('button', { name: 'Expand quick prompts' });
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await expand.click();
+    await expect(panel).toBeVisible();
+
+    const combined = panel.locator('.template', { hasText: 'Translate and style everything' });
+    await expect(combined).toBeVisible();
+    await combined.click();
+    const prompt = page.locator('#agent-prompt');
+    await expect(prompt).toHaveValue(/on-screen label/);
+    await expect(prompt).toHaveValue(/apply_ass_typesetting/);
+  });
+
+  test('shows retry progress, then a persistent error with a working retry action', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'subtitle-agent:provider:v1',
+        JSON.stringify({
+          config: {
+            id: 'fake-custom-provider',
+            name: 'Fake provider',
+            preset: 'custom',
+            baseUrl: 'https://fake-provider.test/v1',
+            apiKeyRef: 'provider:custom:key',
+            modelId: 'fake-vision',
+            capabilities: {
+              vision: true,
+              toolCalling: true,
+              maxContextTokens: 32_000,
+              maxImagesPerTurn: 4,
+            },
+          },
+          maxSteps: 150,
+          autoApproveDestructive: false,
+          runGuardEnabled: true,
+        }),
+      );
+    });
+
+    let mode: 'retry' | 'fail' | 'success' | 'recover' = 'retry';
+    let chatRequests = 0;
+    const corsHeaders = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-expose-headers': 'retry-after',
+    };
+    await page.route('https://fake-provider.test/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers: corsHeaders });
+        return;
+      }
+      chatRequests += 1;
+      if (mode === 'retry') {
+        mode = 'success';
+        await route.fulfill({
+          status: 429,
+          headers: { ...corsHeaders, 'content-type': 'application/json', 'retry-after': '2' },
+          body: JSON.stringify({ error: { message: 'busy' } }),
+        });
+        return;
+      }
+      if (mode === 'fail') {
+        await route.fulfill({
+          status: 401,
+          headers: { ...corsHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ error: { message: 'invalid key' } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { ...corsHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          choices: [
+            {
+              message: { content: mode === 'recover' ? 'Recovered after retry.' : 'All set.' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+    await page.locator('.topbar .icon-btn[aria-label="Settings"]').click();
+    await page.locator('#settings-key').fill('test-key');
+    await page.getByRole('button', { name: 'Save configuration' }).click();
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    await page.locator('#agent-prompt').fill('Say hello');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    const retryNotice = page.getByTestId('agent-retry');
+    await expect(retryNotice).toBeVisible();
+    await expect(retryNotice).toContainText('Retrying request in 2.0s');
+    await expect(retryNotice).toContainText('Attempt 2 of 4');
+    await expect(retryNotice).toContainText('Rate limited');
+    await expect(page.locator('.chat')).toContainText('All set.');
+    await expect(retryNotice).toHaveCount(0);
+    expect(chatRequests).toBe(2);
+
+    mode = 'fail';
+    await page.locator('#agent-prompt').fill('This one should fail');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    const errorNotice = page.getByTestId('agent-error');
+    await expect(errorNotice).toBeVisible();
+    await expect(errorNotice).toContainText('Request failed');
+    await expect(errorNotice).toContainText('Authentication failed');
+    const retryButton = errorNotice.getByRole('button', { name: 'Retry' });
+    await expect(retryButton).toBeVisible();
+    expect(chatRequests).toBe(3);
+
+    mode = 'recover';
+    await retryButton.click();
+    await expect(page.locator('.chat')).toContainText('Recovered after retry.');
+    await expect(errorNotice).toHaveCount(0);
+    expect(chatRequests).toBe(4);
+  });
+
   test('drags a positioned sign on the libass stage', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /open the demo project/i }).click();

@@ -8,6 +8,11 @@ when a version section is missing.
 
 ### Added
 
+- Seven prompt templates, including **Translate and style everything** (dialogue +
+  on-screen labels in one run), dialogue polish, and a timing/overlap/style audit.
+- Collapsible quick-prompt panel in the agent dock.
+- Visible retry status in the agent dock while a provider request is backed off, with a
+  persistent final error banner and a Retry action.
 - `get_audio_activity`: speech segments, silence gaps and a compact normalized waveform
   envelope from local silence analysis or a waveform fallback.
 - `snap_timing_to_speech`, `fix_overlaps`, `clean_unused_styles` and `convert_to_ass`
@@ -23,6 +28,12 @@ when a version section is missing.
 
 ### Changed
 
+- Media transport controls now sit below the video instead of overlaying the bottom of
+  the frame, keeping subtitles and direct-position handles unobstructed.
+- The quick-actions bar wraps onto additional rows when space is tight, so every action
+  stays visible without horizontal scrolling.
+- Retry-After headers are honored during provider retries; conversation history keeps
+  only turns (the system prompt is rebuilt for each run).
 - Audio-activity timing aligns only to speech edges within 400 ms and never creates a cue
   shorter than 350 ms. Stored speech segments are persisted with the media draft.
 - Earlier-turn images are removed before each new agent request, and Anthropic requests

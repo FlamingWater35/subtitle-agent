@@ -7,7 +7,12 @@ export interface RetryOptions {
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
-  onRetry?: (info: { attempt: number; delayMs: number; error: unknown }) => void;
+  onRetry?: (info: {
+    attempt: number;
+    maxAttempts: number;
+    delayMs: number;
+    error: unknown;
+  }) => void;
 }
 
 export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -63,8 +68,12 @@ export async function withRetry<T>(
           : attempt < attempts;
       if (!retryable || attempt >= attempts) throw error;
       const exponential = Math.min(max, base * 2 ** (attempt - 1));
-      const delay = Math.round(exponential * (0.5 + random() * 0.5));
-      options.onRetry?.({ attempt, delayMs: delay, error });
+      const retryAfter = error instanceof ProviderError ? error.retryAfterMs : undefined;
+      const delay =
+        retryAfter !== undefined && Number.isFinite(retryAfter)
+          ? Math.min(60_000, Math.max(0, Math.round(retryAfter)))
+          : Math.round(exponential * (0.5 + random() * 0.5));
+      options.onRetry?.({ attempt, maxAttempts: attempts, delayMs: delay, error });
       await sleep(delay);
     }
   }

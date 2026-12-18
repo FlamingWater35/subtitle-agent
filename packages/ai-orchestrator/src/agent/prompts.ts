@@ -48,7 +48,14 @@ ${input.selectedLineIds?.length ? `Selected line ids: ${input.selectedLineIds.sl
 Host: ${input.host}.`;
 }
 
-export type PromptTemplateId = 'fix-timing' | 'translate' | 'typeset-signs' | 'build-glossary';
+export type PromptTemplateId =
+  | 'fix-timing'
+  | 'translate-and-typeset'
+  | 'translate'
+  | 'typeset-signs'
+  | 'build-glossary'
+  | 'polish-dialogue'
+  | 'audit-subtitles';
 
 export interface PromptTemplate {
   id: PromptTemplateId;
@@ -68,6 +75,18 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
       `Review the ${selectedIds.length ? `selected ${selectedIds.length} lines` : 'whole script'}. ` +
       'Use get_audio_activity (speech segments and envelope) to tighten starts and ends; use snap_timing_to_speech or shift_timing for deterministic alignment where it fits. Remove accidental overlaps, fix punctuation/typos, and keep cues readable. ' +
       'Do not rewrite dialogue or change meaning. Show a short summary of each batch.',
+  },
+  {
+    id: 'translate-and-typeset',
+    title: 'Translate and style everything',
+    description: 'Translate dialogue and on-screen labels, then typeset every sign.',
+    requiresAss: true,
+    build: ({ selectedIds }) =>
+      `Translate ${selectedIds.length ? 'the selected lines' : 'the whole script'} and every on-screen label into English, then style the result. ` +
+      'First translate the dialogue with the glossary and source lore, preserving honorific nuance, tone, and readable line lengths. ' +
+      'Then scan the video for untranslated signs, captions, and title cards using inspect_video_range and inspect_frame (use crop_norm or a larger max_edge_px for small text). ' +
+      'For each sign, create or reuse an ASS style, draw any backing shape with draw_ass_shape, place the translation with apply_ass_typesetting, ' +
+      'and verify the composited frame with inspect_frame using render_subtitles=true. Stop after 3 attempts per sign and report anything you could not place cleanly.',
   },
   {
     id: 'translate',
@@ -97,6 +116,33 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     build: () =>
       'Build a glossary from the subtitles, source material, and visible signs. Extract character names, places, honorifics, recurring attacks/objects, and sign conventions. ' +
       'Use glossary_lookup first to avoid duplicates. Keep target terms consistent and note pronunciation or formality constraints. Do not overwrite locked entries.',
+  },
+  {
+    id: 'polish-dialogue',
+    title: 'Polish dialogue and line breaks',
+    description: 'Tighten grammar, natural phrasing, and readable line splits without changing meaning.',
+    requiresAss: false,
+    build: ({ selectedIds }) =>
+      `Polish ${selectedIds.length ? 'the selected lines' : 'the script'} for reading comfort. ` +
+      'Read the surrounding dialogue first, then fix grammar, awkward literal phrasing, punctuation, and line breaks. ' +
+      'Keep the author\'s voice and established glossary terms, stay close to the original meaning, ' +
+      'split long cues at natural phrase boundaries (at most 2 rows and ~42 characters per row where possible), ' +
+      'and keep durations readable. Use batch_edit_subtitles and summarize the changes.',
+  },
+  {
+    id: 'audit-subtitles',
+    title: 'Audit timing, overlaps, and styles',
+    description: 'Run a QA pass for timing gaps, overlaps, unreadable cues, and style hygiene.',
+    requiresAss: false,
+    build: ({ selectedIds, mode }) =>
+      `Run a quality-audit pass over ${selectedIds.length ? 'the selected lines' : 'the whole script'}. ` +
+      'Use get_project_overview, query_subtitles, and get_audio_activity to find: overlapping or very short cues, ' +
+      'lines that start or end far from speech, overly long or multi-row text, missing punctuation, untranslated lines, and inconsistent styles. ' +
+      (mode === 'ass'
+        ? 'In ASS mode also check sign placement, color/contrast, unused styles, and layer conflicts against inspected video frames. '
+        : 'In SRT mode focus on timing, wording, and line breaks; convert to ASS before doing sign typesetting. ') +
+      'Fix what is unambiguous with snap_timing_to_speech, fix_overlaps, clean_unused_styles, manage_ass_styles, or batch_edit_subtitles. ' +
+      'Then report what changed and list anything that needs a human decision.',
   },
 ];
 

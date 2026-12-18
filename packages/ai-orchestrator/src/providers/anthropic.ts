@@ -188,6 +188,15 @@ export class AnthropicProvider implements ProviderAdapter {
         provider: this.config.name || 'Anthropic',
         signal: request.signal,
         timeoutMs: 120_000,
+        retry: {
+          onRetry: (info) =>
+            request.onRetry?.({
+              attempt: info.attempt,
+              maxAttempts: info.maxAttempts,
+              delayMs: info.delayMs,
+              message: info.error instanceof Error ? info.error.message : String(info.error),
+            }),
+        },
       },
     );
 

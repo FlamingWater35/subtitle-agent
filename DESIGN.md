@@ -350,9 +350,14 @@ saved desktop path directly; the browser asks for the file only after an explici
   thumbnails, result summary, and before/after diffs. Stop leaves partial edits with
   "Keep" or "Roll back".
 - Quick actions are deterministic and never call a model: shift ±100 ms, snap to speech,
-  resolve dialogue overlaps, clear unused styles, convert, export. Overlap resolution
+  resolve dialogue overlaps, clear unused styles, convert, export. The bar wraps onto
+  extra rows instead of hiding actions behind horizontal scrolling. Overlap resolution
   leaves layered signs, drawings and karaoke untouched. The timing, overlap, cleanup and
   conversion actions are also typed agent tools.
+- Transport controls sit below the video canvas, not over it, so bottom-aligned libass
+  subtitles and direct-position handles are never covered by the scrubber or buttons.
+- The prompt panel is collapsible. It includes combined translation + typesetting,
+  dialogue polish, and a timing/style audit alongside the original four prompts.
 
 **Glossary.** Table with lock toggles, category filters, inline editing, and "used in
 current range" highlighting. Locked rows reject agent writes and explain why.
@@ -381,7 +386,7 @@ announces the active line's timecodes.
 
 | Failure | Behavior |
 | --- | --- |
-| 429/503/network | Backoff with jitter; status shows retry countdown; run resumes |
+| 429/503/network | Backoff with jitter (honors Retry-After); the agent dock shows the retry attempt and wait, then resumes; a final failure stays visible with a Retry button |
 | Bad key / refusal | Banner names the provider and next action; session stays alive |
 | Context overflow | Compact old tool outputs, shrink query page, retry once |
 | Invalid tool call / ASS | Zod + sanitizer errors returned to model; 3 attempts; then stop |

@@ -58,6 +58,7 @@ export function PlayerStage() {
   const toggleSubtitles = usePlaybackStore((state) => state.toggleSubtitles);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const seekTargetRef = useRef<number | null>(null);
   const seekTimerRef = useRef<number | null>(null);
@@ -263,6 +264,7 @@ export function PlayerStage() {
 
   return (
     <section className="stage-card" aria-label="Video preview">
+      <div className="stage-shell" ref={shellRef}>
       <div className="stage" ref={stageRef}>
         {synthetic ? (
           <DemoScene />
@@ -340,6 +342,7 @@ export function PlayerStage() {
             <span>{videoError ?? 'Reading the first frame and attaching subtitles.'}</span>
           </div>
         ) : null}
+      </div>
 
         <div className="stage__controls">
           <div className="transport">
@@ -411,7 +414,7 @@ export function PlayerStage() {
               type="button"
               className="transport__btn"
               aria-label="Full screen preview"
-              onClick={() => void stageRef.current?.requestFullscreen?.()}
+              onClick={() => void shellRef.current?.requestFullscreen?.()}
             >
               <Maximize2 />
             </button>

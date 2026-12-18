@@ -11,6 +11,7 @@ import {
   Loader2,
   MessageSquarePlus,
   Paperclip,
+  RotateCcw,
   ShieldAlert,
   Square,
   Sparkles,
@@ -25,6 +26,7 @@ import {
 import {
   useAgentStore,
   type AgentItem,
+  type AgentRetryNoticeView,
   type AgentToolView,
 } from '../../stores/agentStore.js';
 import { useProjectStore } from '../../stores/projectStore.js';
@@ -237,6 +239,49 @@ function ImageLightbox({ image, onClose }: { image: ToolImage; onClose: () => vo
   );
 }
 
+export function AgentRetryNotice({ retry }: { retry: AgentRetryNoticeView }) {
+  const nextAttempt = Math.min(retry.maxAttempts, retry.attempt + 1);
+  const delaySeconds = retry.delayMs / 1000;
+  const timing =
+    retry.delayMs <= 0
+      ? 'Retrying request now'
+      : `Retrying request in ${delaySeconds >= 10 ? Math.ceil(delaySeconds) : delaySeconds.toFixed(1)}s`;
+  return (
+    <div className="retry-notice" role="status" aria-live="polite" data-testid="agent-retry">
+      <Loader2 className="spin" />
+      <div className="retry-notice__body">
+        <strong>{timing}</strong>
+        <span>
+          Attempt {nextAttempt} of {retry.maxAttempts} · {retry.message}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function AgentErrorNotice({
+  error,
+  onRetry,
+}: {
+  error: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div className="retry-notice retry-notice--error" role="alert" data-testid="agent-error">
+      <AlertTriangle />
+      <div className="retry-notice__body">
+        <strong>Request failed</strong>
+        <span>{error}</span>
+      </div>
+      {onRetry ? (
+        <button type="button" className="btn btn--sm retry-notice__action" onClick={onRetry}>
+          <RotateCcw /> Retry
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function AgentPanel() {
   const items = useAgentStore((state) => state.items);
   const running = useAgentStore((state) => state.running);
@@ -244,6 +289,9 @@ export function AgentPanel() {
   const send = useAgentStore((state) => state.send);
   const stop = useAgentStore((state) => state.stop);
   const clearSession = useAgentStore((state) => state.clearSession);
+  const retry = useAgentStore((state) => state.retry);
+  const retryNotice = useAgentStore((state) => state.retryNotice);
+  const lastPrompt = useAgentStore((state) => state.lastPrompt);
   const status = useAgentStore((state) => state.status);
   const error = useAgentStore((state) => state.error);
   const usage = useAgentStore((state) => state.usage);
@@ -256,6 +304,8 @@ export function AgentPanel() {
   const selectedIds = useProjectStore((state) => state.selectedIds);
   const focusToken = useUiStore((state) => state.promptFocusToken);
   const promptFocusToken = useUiStore((state) => state.promptFocusToken);
+  const quickPromptsOpen = useUiStore((state) => state.quickPromptsOpen);
+  const toggleQuickPrompts = useUiStore((state) => state.toggleQuickPrompts);
   const config = useSettingsStore((state) => state.config);
   const hasKey = useSettingsStore((state) => state.hasKey);
   const autoApprove = useSettingsStore((state) => state.autoApproveDestructive);
@@ -381,12 +431,6 @@ export function AgentPanel() {
               </span>
             </div>
           ) : null}
-          {error ? (
-            <div className="form-note form-note--warn">
-              <AlertTriangle />
-              <span>{error}</span>
-            </div>
-          ) : null}
         </div>
         {!atBottom ? (
           <button type="button" className="chat__jump" onClick={jumpToLatest}>
@@ -395,6 +439,14 @@ export function AgentPanel() {
           </button>
         ) : null}
       </div>
+
+      {retryNotice ? <AgentRetryNotice retry={retryNotice} /> : null}
+      {error && !running ? (
+        <AgentErrorNotice
+          error={error}
+          onRetry={lastPrompt ? () => void retry() : undefined}
+        />
+      ) : null}
 
       {pendingApproval ? (
         <div className="approval" role="alertdialog" aria-label="Approval needed">
@@ -440,10 +492,29 @@ export function AgentPanel() {
       ) : null}
 
       <div className="composer">
-        <div className="templates">
-          {PROMPT_TEMPLATES.map((template) => (
-            <TemplateButton template={template} onPick={pickTemplate} key={template.id} />
-          ))}
+        <div className="quick-prompts">
+          <button
+            type="button"
+            className="prompts-toggle"
+            aria-expanded={quickPromptsOpen}
+            aria-controls="quick-prompts-panel"
+            aria-label={quickPromptsOpen ? 'Collapse quick prompts' : 'Expand quick prompts'}
+            onClick={toggleQuickPrompts}
+          >
+            <Wand2 />
+            <span>Quick prompts</span>
+            <span className="prompts-toggle__count">{PROMPT_TEMPLATES.length}</span>
+            <ChevronDown
+              className={`prompts-toggle__chevron${quickPromptsOpen ? ' prompts-toggle__chevron--open' : ''}`}
+            />
+          </button>
+          {quickPromptsOpen ? (
+            <div className="templates" id="quick-prompts-panel">
+              {PROMPT_TEMPLATES.map((template) => (
+                <TemplateButton template={template} onPick={pickTemplate} key={template.id} />
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="composer__box" style={{ marginTop: 7 }}>

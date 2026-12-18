@@ -223,17 +223,81 @@ describe('retry policy', () => {
   it('retries retryable errors with backoff and returns the result', async () => {
     let attempt = 0;
     const sleep = vi.fn(async () => undefined);
+    const reports: Array<{ attempt: number; maxAttempts: number; delayMs: number }> = [];
     const result = await withRetry(
       async () => {
         attempt += 1;
         if (attempt < 3) throw new ProviderError('temporary', { status: 503, retryable: true });
         return 'ok';
       },
-      { sleep, random: () => 0.5, attempts: 4 },
+      {
+        sleep,
+        random: () => 0.5,
+        attempts: 4,
+        onRetry: ({ attempt: failedAttempt, maxAttempts, delayMs }) =>
+          reports.push({ attempt: failedAttempt, maxAttempts, delayMs }),
+      },
     );
     expect(result).toBe('ok');
     expect(attempt).toBe(3);
     expect(sleep).toHaveBeenCalledTimes(2);
+    expect(reports).toEqual([
+      { attempt: 1, maxAttempts: 4, delayMs: 600 },
+      { attempt: 2, maxAttempts: 4, delayMs: 1200 },
+    ]);
+  });
+
+  it('honors Retry-After and reports it through every adapter', async () => {
+    const cases = [
+      {
+        name: 'OpenAI',
+        create: (http: HttpClientPort) => new OpenAiCompatibleProvider(openAiConfig, http, 'key'),
+      },
+      {
+        name: 'Anthropic',
+        create: (http: HttpClientPort) =>
+          new AnthropicProvider(
+            createProviderConfig('anthropic', {
+              baseUrl: 'https://api.anthropic.test',
+              modelId: 'claude-test',
+            }),
+            http,
+            'key',
+          ),
+      },
+      {
+        name: 'Gemini',
+        create: (http: HttpClientPort) =>
+          new GeminiProvider(
+            createProviderConfig('gemini', {
+              baseUrl: 'https://gemini.test',
+              modelId: 'gemini-test',
+            }),
+            http,
+            'key',
+          ),
+      },
+    ];
+
+    for (const testCase of cases) {
+      const http = new MockHttp(() =>
+        jsonResponse({ error: { message: 'busy' } }, 429, { 'retry-after': '0' }),
+      );
+      const reports: Array<{ attempt: number; maxAttempts: number; delayMs: number }> = [];
+      await expect(
+        testCase.create(http).chat({
+          messages: [userMessage],
+          onRetry: ({ attempt, maxAttempts, delayMs }) =>
+            reports.push({ attempt, maxAttempts, delayMs }),
+        }),
+      ).rejects.toMatchObject({ status: 429 });
+      expect(http.requests, testCase.name).toHaveLength(4);
+      expect(reports, testCase.name).toEqual([
+        { attempt: 1, maxAttempts: 4, delayMs: 0 },
+        { attempt: 2, maxAttempts: 4, delayMs: 0 },
+        { attempt: 3, maxAttempts: 4, delayMs: 0 },
+      ]);
+    }
   });
 
   it('does not retry auth errors or aborts', async () => {

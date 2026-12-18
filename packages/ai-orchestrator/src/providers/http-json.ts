@@ -1,6 +1,6 @@
 import type { HttpClientPort } from '@subtitle-agent/platform-ports';
 import { ProviderError } from './types.js';
-import { retryableStatus, withRetry, type RetryOptions } from './retry.js';
+import { readRetryAfter, retryableStatus, withRetry, type RetryOptions } from './retry.js';
 
 export interface JsonRequestOptions {
   provider: string;
@@ -75,6 +75,7 @@ export async function postJson<T>(
     if (response.status < 200 || response.status >= 300) {
       const message = extractErrorMessage(data);
       const status = response.status;
+      const retryAfterMs = readRetryAfter(response.headers) ?? undefined;
       if (status === 401 || status === 403) {
         throw new ProviderError(`Authentication failed for ${options.provider}: ${message}`, {
           status,
@@ -88,12 +89,14 @@ export async function postJson<T>(
           provider: options.provider,
           retryable: true,
           detail: message,
+          retryAfterMs,
         });
       }
       throw new ProviderError(`${options.provider} returned ${status}: ${message}`, {
         status,
         provider: options.provider,
         retryable: retryableStatus(status),
+        retryAfterMs,
       });
     }
 

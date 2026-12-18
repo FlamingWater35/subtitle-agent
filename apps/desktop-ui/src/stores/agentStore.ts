@@ -32,6 +32,13 @@ export interface AgentApproval {
   tool: AgentToolView | null;
 }
 
+export interface AgentRetryNoticeView {
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  message: string;
+}
+
 export type AgentItem =
   | { id: string; kind: 'user' | 'assistant' | 'notice' | 'error'; text: string; meta?: string }
   | { id: string; kind: 'tool'; tool: AgentToolView };
@@ -203,7 +210,10 @@ interface AgentState {
   pendingApproval: AgentApproval | null;
   approvalBusy: boolean;
   contextNotice: string | null;
+  retryNotice: AgentRetryNoticeView | null;
+  lastPrompt: string | null;
   send(prompt: string): Promise<void>;
+  retry(): Promise<void>;
   stop(): void;
   clearSession(): void;
   approvePending(): Promise<void>;
@@ -211,6 +221,285 @@ interface AgentState {
 }
 
 let controller: AbortController | null = null;
+
+type AgentSet = (
+  partial: Partial<AgentState> | ((state: AgentState) => Partial<AgentState>),
+) => void;
+type AgentGet = () => AgentState;
+
+async function executeRun(
+  set: AgentSet,
+  get: AgentGet,
+  prompt: string,
+  resume: boolean,
+): Promise<void> {
+  const text = prompt.trim();
+  if (!text || get().running) return;
+  if (resume && (!get().error || get().providerMessages.length === 0)) return;
+  const project = useProjectStore.getState();
+  const platform = project.platform;
+  if (!platform) return;
+  if (!project.loaded) {
+    useUiStore.getState().pushToast({
+      title: 'Open a project first',
+      message: 'Load the demo or a video before asking the agent to edit.',
+      tone: 'warning',
+    });
+    return;
+  }
+
+  const settings = useSettingsStore;
+  if (!settings.getState().initialized) await settings.getState().initialize();
+  const config = settings.getState().config;
+  const preflight = preflightProvider(config, settings.getState().hasKey);
+  if (!preflight.ok) {
+    useUiStore.getState().pushToast({
+      title: 'Connect a vision model',
+      message: preflight.reason ?? 'Choose a model in Settings.',
+      tone: 'warning',
+      actionLabel: 'Open settings',
+      onAction: () => useUiStore.getState().openDialog('settings'),
+    });
+    useUiStore.getState().openDialog('settings');
+    return;
+  }
+
+  const apiKey = (await platform.secrets.get(config.apiKeyRef).catch(() => null)) ?? '';
+  const selected = project.document.events.filter((event) => project.selectedIds.includes(event.id));
+  const batch = (selected.length > 0 ? selected : project.document.events.slice(0, 80)).map(
+    (event) => event.rawText,
+  );
+  const relevant = selectRelevantGlossary(batch, project.glossary);
+  const systemPrompt = buildSystemPrompt({
+    mode: project.document.format,
+    media: project.media,
+    lineCount: project.document.events.length,
+    glossaryContext: renderGlossaryContext(relevant),
+    hasSources: project.sources.length > 0,
+    host: platform.host.kind,
+    selectedLineIds: project.selectedIds,
+  });
+
+  const allowDestructive = settings.getState().autoApproveDestructive;
+  const toolContext = createToolContext(platform, allowDestructive);
+
+  controller = new AbortController();
+  let messages: ChatMessage[] = [];
+  if (resume) {
+    messages = pruneHistoryImages(get().providerMessages).messages;
+    set({
+      running: true,
+      aborting: false,
+      error: null,
+      status: null,
+      retryNotice: null,
+      pendingApproval: null,
+      approvalBusy: false,
+      contextNotice: null,
+    });
+  } else {
+    const userItem: AgentItem = { id: itemId('user'), kind: 'user', text };
+    set((state) => ({
+      items: [...state.items, userItem],
+      running: true,
+      aborting: false,
+      error: null,
+      status: null,
+      retryNotice: null,
+      pendingApproval: null,
+      approvalBusy: false,
+      contextNotice: null,
+      lastPrompt: text,
+    }));
+  }
+  // Let the new message, error clearing, or running indicator paint before the
+  // provider request starts. The network is off-main-thread; this only removes
+  // the single-frame hitch from starting a long run.
+  await nextPaint();
+  if (!resume) {
+    // Earlier turns keep their text summaries, but old screenshots should not
+    // be re-sent on every new request. The agent can always inspect again.
+    const prior = pruneHistoryImages(get().providerMessages).messages;
+    messages = [...prior, textMessage('user', text)];
+  }
+  set({ providerMessages: messages });
+
+  try {
+    const result = await runAgent({
+      provider: config,
+      apiKey,
+      http: platform.http,
+      systemPrompt,
+      messages,
+      tools: getToolsForMode(project.document.format, project.sources.length > 0),
+      toolContext,
+      maxSteps: settings.getState().runGuardEnabled ? settings.getState().maxSteps : null,
+      allowDestructive,
+      signal: controller.signal,
+      onEvent: (event) => {
+        switch (event.type) {
+          case 'assistant': {
+            const content = messageText(event.message).trim();
+            set({ retryNotice: null });
+            if (!content) break;
+            startTransition(() => {
+              set((state) => ({
+                items: [
+                  ...state.items,
+                  {
+                    id: itemId('assistant'),
+                    kind: 'assistant',
+                    text: content,
+                    meta: `Step ${event.step}`,
+                  },
+                ],
+              }));
+            });
+            break;
+          }
+          case 'tool_started': {
+            const view: AgentToolView = { ...event.tool, label: toolLabel(event.tool.name) };
+            startTransition(() => {
+              set((state) => ({
+                items: [
+                  ...state.items,
+                  { id: `tool-${event.tool.callId}`, kind: 'tool', tool: view },
+                ],
+              }));
+            });
+            break;
+          }
+          case 'tool_finished': {
+            const view: AgentToolView = { ...event.tool, label: toolLabel(event.tool.name) };
+            startTransition(() => {
+              set((state) => ({
+                items: state.items.map((item) =>
+                  item.kind === 'tool' && item.id === `tool-${event.tool.callId}`
+                    ? { ...item, tool: view }
+                    : item,
+                ),
+              }));
+            });
+            break;
+          }
+          case 'approval_required': {
+            set({
+              pendingApproval: {
+                reason: event.reason,
+                tool: { ...event.tool, label: toolLabel(event.tool.name) },
+              },
+            });
+            break;
+          }
+          case 'compaction': {
+            set({ contextNotice: `Compacted ${event.removedImages} images from context.` });
+            break;
+          }
+          case 'retry': {
+            set({
+              retryNotice: {
+                attempt: event.attempt,
+                maxAttempts: event.maxAttempts,
+                delayMs: event.delayMs,
+                message: event.message,
+              },
+              error: null,
+            });
+            break;
+          }
+          case 'usage': {
+            set({ usage: event.cumulative, retryNotice: null });
+            break;
+          }
+          case 'error': {
+            set({ error: event.message, retryNotice: null });
+            break;
+          }
+          case 'run_finished': {
+            set({ steps: event.steps, usage: event.usage, status: event.status, retryNotice: null });
+            break;
+          }
+          default:
+            break;
+        }
+      },
+    });
+
+    set((state) => ({
+      running: false,
+      aborting: false,
+      retryNotice: null,
+      // The system prompt is rebuilt for every run, so only the conversation
+      // turns are persisted between runs.
+      providerMessages: result.messages.filter((message) => message.role !== 'system'),
+      steps: result.steps,
+      usage: result.usage,
+      status: result.status,
+      error: result.status === 'error' ? (result.finalText || 'The provider returned an error.') : state.error,
+    }));
+
+    if (result.status === 'needs_approval') {
+      if (!get().pendingApproval) {
+        set({
+          pendingApproval: {
+            reason:
+              result.finalText ||
+              'This edit needs approval before it can be applied. Nothing was changed.',
+            tool: null,
+          },
+        });
+      }
+    } else if (result.status === 'error') {
+      const message = result.finalText || 'The provider returned an error.';
+      set((state) => ({
+        error: message,
+        items: [
+          ...state.items,
+          { id: itemId('error'), kind: 'error', text: message, meta: 'Run failed' },
+        ],
+      }));
+    } else if (result.status === 'aborted') {
+      set((state) => ({
+        items: [
+          ...state.items,
+          {
+            id: itemId('aborted'),
+            kind: 'notice',
+            text: 'Run stopped. Completed tool edits are preserved and can be undone.',
+            meta: 'Stopped by you',
+          },
+        ],
+      }));
+    } else if (result.status === 'max_steps') {
+      set((state) => ({
+        items: [
+          ...state.items,
+          {
+            id: itemId('max-steps'),
+            kind: 'notice',
+            text: `Stopped at the ${result.steps}-step run guard. Review the changes, then continue with a narrower request or adjust the run guard in Settings.`,
+            meta: 'Step limit',
+          },
+        ],
+      }));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    set((state) => ({
+      running: false,
+      aborting: false,
+      retryNotice: null,
+      error: message,
+      status: 'error',
+      items: [
+        ...state.items,
+        { id: itemId('error'), kind: 'error', text: message, meta: 'Run failed' },
+      ],
+    }));
+  } finally {
+    controller = null;
+  }
+}
 
 export const useAgentStore = create<AgentState>((set, get) => ({
   items: [],
@@ -224,229 +513,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   pendingApproval: null,
   approvalBusy: false,
   contextNotice: null,
+  retryNotice: null,
+  lastPrompt: null,
 
-  async send(prompt) {
-    const text = prompt.trim();
-    if (!text || get().running) return;
-    const project = useProjectStore.getState();
-    const platform = project.platform;
-    if (!platform) return;
-    if (!project.loaded) {
-      useUiStore.getState().pushToast({
-        title: 'Open a project first',
-        message: 'Load the demo or a video before asking the agent to edit.',
-        tone: 'warning',
-      });
-      return;
-    }
+  send(prompt) {
+    return executeRun(set, get, prompt, false);
+  },
 
-    const settings = useSettingsStore;
-    if (!settings.getState().initialized) await settings.getState().initialize();
-    const config = settings.getState().config;
-    const preflight = preflightProvider(config, settings.getState().hasKey);
-    if (!preflight.ok) {
-      useUiStore.getState().pushToast({
-        title: 'Connect a vision model',
-        message: preflight.reason ?? 'Choose a model in Settings.',
-        tone: 'warning',
-        actionLabel: 'Open settings',
-        onAction: () => useUiStore.getState().openDialog('settings'),
-      });
-      useUiStore.getState().openDialog('settings');
-      return;
-    }
-
-    const apiKey = (await platform.secrets.get(config.apiKeyRef).catch(() => null)) ?? '';
-    const selected = project.document.events.filter((event) => project.selectedIds.includes(event.id));
-    const batch = (selected.length > 0 ? selected : project.document.events.slice(0, 80)).map(
-      (event) => event.rawText,
-    );
-    const relevant = selectRelevantGlossary(batch, project.glossary);
-    const systemPrompt = buildSystemPrompt({
-      mode: project.document.format,
-      media: project.media,
-      lineCount: project.document.events.length,
-      glossaryContext: renderGlossaryContext(relevant),
-      hasSources: project.sources.length > 0,
-      host: platform.host.kind,
-      selectedLineIds: project.selectedIds,
-    });
-
-    const allowDestructive = settings.getState().autoApproveDestructive;
-    const toolContext = createToolContext(platform, allowDestructive);
-
-    controller = new AbortController();
-    const userItem: AgentItem = { id: itemId('user'), kind: 'user', text };
-    set((state) => ({
-      items: [...state.items, userItem],
-      running: true,
-      aborting: false,
-      error: null,
-      status: null,
-      pendingApproval: null,
-      approvalBusy: false,
-      contextNotice: null,
-    }));
-    // Let the new message and the running indicator paint before the provider
-    // request starts. The network is off-main-thread; this only removes the
-    // single-frame hitch from starting a long run.
-    await nextPaint();
-
-    // Earlier turns keep their text summaries, but old screenshots should not
-    // be re-sent on every new request. The agent can always inspect again.
-    const prior = pruneHistoryImages(get().providerMessages).messages;
-    const messages = [...prior, textMessage('user', text)];
-
-    try {
-      const result = await runAgent({
-        provider: config,
-        apiKey,
-        http: platform.http,
-        systemPrompt,
-        messages,
-        tools: getToolsForMode(project.document.format, project.sources.length > 0),
-        toolContext,
-        maxSteps: settings.getState().runGuardEnabled ? settings.getState().maxSteps : null,
-        allowDestructive,
-        signal: controller.signal,
-        onEvent: (event) => {
-          switch (event.type) {
-            case 'assistant': {
-              const content = messageText(event.message).trim();
-              if (!content) break;
-              startTransition(() => {
-                set((state) => ({
-                  items: [
-                    ...state.items,
-                    {
-                      id: itemId('assistant'),
-                      kind: 'assistant',
-                      text: content,
-                      meta: `Step ${event.step}`,
-                    },
-                  ],
-                }));
-              });
-              break;
-            }
-            case 'tool_started': {
-              const view: AgentToolView = { ...event.tool, label: toolLabel(event.tool.name) };
-              startTransition(() => {
-                set((state) => ({
-                  items: [
-                    ...state.items,
-                    { id: `tool-${event.tool.callId}`, kind: 'tool', tool: view },
-                  ],
-                }));
-              });
-              break;
-            }
-            case 'tool_finished': {
-              const view: AgentToolView = { ...event.tool, label: toolLabel(event.tool.name) };
-              startTransition(() => {
-                set((state) => ({
-                  items: state.items.map((item) =>
-                    item.kind === 'tool' && item.id === `tool-${event.tool.callId}`
-                      ? { ...item, tool: view }
-                      : item,
-                  ),
-                }));
-              });
-              break;
-            }
-            case 'approval_required': {
-              set({
-                pendingApproval: {
-                  reason: event.reason,
-                  tool: { ...event.tool, label: toolLabel(event.tool.name) },
-                },
-              });
-              break;
-            }
-            case 'compaction': {
-              set({ contextNotice: `Compacted ${event.removedImages} images from context.` });
-              break;
-            }
-            case 'usage': {
-              set({ usage: event.cumulative });
-              break;
-            }
-            case 'error': {
-              set({ error: event.message });
-              break;
-            }
-            case 'run_finished': {
-              set({ steps: event.steps, usage: event.usage, status: event.status });
-              break;
-            }
-            default:
-              break;
-          }
-        },
-      });
-
-      set({
-        running: false,
-        aborting: false,
-        providerMessages: result.messages,
-        steps: result.steps,
-        usage: result.usage,
-        status: result.status,
-      });
-
-      if (result.status === 'needs_approval') {
-        if (!get().pendingApproval) {
-          set({
-            pendingApproval: {
-              reason:
-                result.finalText ||
-                'This edit needs approval before it can be applied. Nothing was changed.',
-              tool: null,
-            },
-          });
-        }
-      } else if (result.status === 'error') {
-        set({ error: result.finalText || 'The provider returned an error.' });
-      } else if (result.status === 'aborted') {
-        set((state) => ({
-          items: [
-            ...state.items,
-            {
-              id: itemId('aborted'),
-              kind: 'notice',
-              text: 'Run stopped. Completed tool edits are preserved and can be undone.',
-              meta: 'Stopped by you',
-            },
-          ],
-        }));
-      } else if (result.status === 'max_steps') {
-        set((state) => ({
-          items: [
-            ...state.items,
-            {
-              id: itemId('max-steps'),
-              kind: 'notice',
-              text: `Stopped at the ${result.steps}-step run guard. Review the changes, then continue with a narrower request or adjust the run guard in Settings.`,
-              meta: 'Step limit',
-            },
-          ],
-        }));
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      set({
-        running: false,
-        aborting: false,
-        error: message,
-        status: 'error',
-        items: [
-          ...get().items,
-          { id: itemId('error'), kind: 'error', text: message, meta: 'Run failed' },
-        ],
-      });
-    } finally {
-      controller = null;
-    }
+  retry() {
+    return executeRun(set, get, get().lastPrompt ?? '', true);
   },
 
   stop() {
@@ -470,6 +545,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       pendingApproval: null,
       approvalBusy: false,
       contextNotice: null,
+      retryNotice: null,
+      lastPrompt: null,
     });
   },
 

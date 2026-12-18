@@ -1061,7 +1061,7 @@ button.chip:hover:not(:disabled) {
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: 58px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -1069,22 +1069,20 @@ button.chip:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 12px;
+  row-gap: 4px;
+  flex-wrap: wrap;
+  min-height: 58px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--hairline);
   background: #0d1014;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.quickbar::-webkit-scrollbar {
-  display: none;
 }
 
 .quickbar__group {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex-wrap: nowrap;
 }
 
 .quickbar__divider {
@@ -1121,10 +1119,11 @@ button.chip:hover:not(:disabled) {
 }
 
 .quickbar__spacer {
-  flex: 1 1 auto;
+  display: none;
 }
 
 .quickbar__changes {
+  margin-left: auto;
   color: var(--cue);
   border-color: var(--cue-line) !important;
   background: var(--cue-wash);
@@ -1161,6 +1160,26 @@ button.chip:hover:not(:disabled) {
      compositor path. Without it, Chromium on Windows can promote the video to a
      DirectComposition overlay that turns black after a seek. */
   filter: opacity(0.999);
+}
+
+.stage-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #05070a;
+}
+
+.stage-shell:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  background: #05070a;
+}
+
+.stage-shell:fullscreen .stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
 }
 
 .stage__loading {
@@ -1654,13 +1673,10 @@ button.chip:hover:not(:disabled) {
 }
 
 .stage__controls {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 8;
-  padding: 26px 12px 7px;
-  background: linear-gradient(180deg, transparent, rgba(4, 7, 10, 0.88) 58%, rgba(4, 7, 10, 0.97));
+  flex: 0 0 auto;
+  padding: 8px 12px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: #0d1014;
 }
 
 .transport {
@@ -3571,6 +3587,73 @@ body.is-scrubbing * {
   background: #101319;
 }
 
+.retry-notice {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 10px 8px;
+  padding: 7px 8px;
+  border: 1px solid rgba(250, 204, 21, 0.3);
+  border-radius: 6px;
+  background: rgba(250, 204, 21, 0.07);
+  color: #d8c98c;
+  font-size: 0.6rem;
+  line-height: 1.45;
+}
+
+.retry-notice > svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--cue);
+}
+
+.retry-notice__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.retry-notice__body strong {
+  color: var(--cue);
+  font-weight: 600;
+}
+
+.retry-notice__body span {
+  color: #a89f80;
+  overflow-wrap: anywhere;
+}
+
+.retry-notice--error {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.retry-notice--error > svg,
+.retry-notice--error .retry-notice__body strong {
+  color: #f87171;
+}
+
+.retry-notice--error .retry-notice__body span {
+  color: #d99191;
+}
+
+.retry-notice__action {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.retry-notice__action svg {
+  width: 12px;
+  height: 12px;
+}
+
 .composer__box {
   border: 1px solid #2c3340;
   border-radius: 8px;
@@ -3657,7 +3740,51 @@ body.is-scrubbing * {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 5px;
-  margin-top: 7px;
+}
+
+.quick-prompts {
+  margin-top: 6px;
+}
+
+.prompts-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 1px 6px;
+  border: 0;
+  background: transparent;
+  color: #8d97a8;
+  font-family: var(--font-mono);
+  font-size: 0.55rem;
+  letter-spacing: 0.09em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.prompts-toggle:hover {
+  color: var(--text);
+}
+
+.prompts-toggle > svg {
+  width: 11px;
+  height: 11px;
+  color: var(--cue);
+  flex: 0 0 auto;
+}
+
+.prompts-toggle__count {
+  color: #5d6678;
+}
+
+.prompts-toggle .prompts-toggle__chevron {
+  margin-left: auto;
+  color: #697385;
+  transition: transform 140ms ease;
+}
+
+.prompts-toggle .prompts-toggle__chevron--open {
+  transform: rotate(180deg);
 }
 
 .template {

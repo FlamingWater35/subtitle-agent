@@ -32,6 +32,7 @@ interface UiState {
   videoExportPreset: VideoExportPreset | null;
   toasts: ToastItem[];
   promptFocusToken: number;
+  quickPromptsOpen: boolean;
   openDialog(dialog: Exclude<Dialog, null>, presetHint?: string): void;
   openVideoExport(preset: VideoExportPreset): void;
   closeDialog(): void;
@@ -40,6 +41,7 @@ interface UiState {
   pushToast(input: ToastInput): string;
   dismissToast(id: string): void;
   focusPrompt(): void;
+  toggleQuickPrompts(): void;
 }
 
 function toastId(): string {
@@ -56,6 +58,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   videoExportPreset: null,
   toasts: [],
   promptFocusToken: 0,
+  quickPromptsOpen: true,
 
   openDialog(dialog, presetHint) {
     set({ dialog, settingsPresetHint: presetHint ?? null, videoExportPreset: null });
@@ -95,5 +98,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   focusPrompt() {
     set({ promptFocusToken: get().promptFocusToken + 1, dockTab: 'agent' });
+  },
+
+  toggleQuickPrompts() {
+    set({ quickPromptsOpen: !get().quickPromptsOpen });
   },
 }));

@@ -9,7 +9,7 @@ import {
   toToolSchema,
   type AgentToolContext,
 } from './tools.js';
-import { runAgent, type AgentToolEvent } from './loop.js';
+import { runAgent, type AgentRunEvent, type AgentToolEvent } from './loop.js';
 import { compactMessages, pruneHistoryImages } from './compactor.js';
 import { planFrameTimestamps } from './frame-planner.js';
 import { createProviderConfig } from '../providers/registry.js';
@@ -28,11 +28,15 @@ class MockHttp implements HttpClientPort {
   }
 }
 
-function jsonResponse(data: unknown, status = 200): HttpResponseLike {
+function jsonResponse(
+  data: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): HttpResponseLike {
   const text = JSON.stringify(data);
   return {
     status,
-    headers: {},
+    headers,
     body: null,
     text: async () => text,
     json: async <T = unknown>() => data as T,
@@ -872,6 +876,37 @@ describe('agent loop', () => {
     });
     expect(result.status).toBe('error');
     expect(result.finalText).toContain('Authentication failed');
+  });
+
+  it('emits retry events while waiting, then finishes after a transient 429', async () => {
+    const http = new MockHttp([
+      () => jsonResponse({ error: { message: 'too many requests' } }, 429, { 'retry-after': '0' }),
+      () => contentResponse('Recovered after a retry.'),
+    ]);
+    const { context } = createContext();
+    const events: AgentRunEvent[] = [];
+    const result = await runAgent({
+      provider: config,
+      apiKey: 'key',
+      http,
+      systemPrompt: 'x',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      tools: [],
+      toolContext: context,
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.status).toBe('completed');
+    expect(result.finalText).toBe('Recovered after a retry.');
+    expect(http.requests).toHaveLength(2);
+    const retry = events.find(
+      (event): event is Extract<AgentRunEvent, { type: 'retry' }> => event.type === 'retry',
+    );
+    expect(retry).toMatchObject({
+      attempt: 1,
+      maxAttempts: 4,
+      delayMs: 0,
+    });
+    expect(retry?.message).toMatch(/Rate limited/i);
   });
 });
 

@@ -50,6 +50,13 @@ export type AgentRunEvent =
   | { type: 'tool_finished'; tool: AgentToolEvent }
   | { type: 'compaction'; beforeTokens: number; afterTokens: number; removedImages: number }
   | {
+      type: 'retry';
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      message: string;
+    }
+  | {
       type: 'usage';
       usage: TokenUsage;
       cumulative: TokenUsage;
@@ -208,6 +215,14 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
         temperature: input.temperature ?? 0.2,
         maxTokens: input.maxTokens,
         signal: input.signal,
+        onRetry: (info) =>
+          emit({
+            type: 'retry',
+            attempt: info.attempt,
+            maxAttempts: info.maxAttempts,
+            delayMs: info.delayMs,
+            message: info.message,
+          }),
       });
 
       if (input.signal?.aborted) return finish('aborted', 'Run stopped by the user.');
