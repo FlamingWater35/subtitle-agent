@@ -43,6 +43,7 @@ export function SettingsModal() {
   const pushToast = useUiStore((state) => state.pushToast);
   const [draft, setDraft] = useState<ProviderConfig>(initial.config);
   const [maxSteps, setMaxSteps] = useState(initial.maxSteps);
+  const [runGuardEnabled, setRunGuardEnabled] = useState(initial.runGuardEnabled);
   const [autoApprove, setAutoApprove] = useState(initial.autoApproveDestructive);
   const [apiKey, setApiKey] = useState('');
   const [hasKey, setHasKey] = useState(initial.hasKey);
@@ -218,6 +219,7 @@ export function SettingsModal() {
       const settings = useSettingsStore.getState();
       settings.update(draft);
       settings.setMaxSteps(maxSteps);
+      settings.setRunGuardEnabled(runGuardEnabled);
       settings.setAutoApproveDestructive(autoApprove);
       settings.persist();
       if (apiKey.trim()) {
@@ -546,16 +548,25 @@ export function SettingsModal() {
 
       <section className="form-section">
         <div className="form-section__title">
-          <Wrench /> Run guardrail
+          <Wrench /> Run guard
           <span className="form-section__hint">max steps per run</span>
         </div>
-        <div className="line-form__row">
+        <label className="switch" style={{ marginBottom: 10 }}>
+          <input
+            type="checkbox"
+            checked={runGuardEnabled}
+            onChange={(event) => setRunGuardEnabled(event.target.checked)}
+          />
+          Enable run guard
+        </label>
+        <div className="line-form__row" style={{ opacity: runGuardEnabled ? 1 : 0.5 }}>
           <input
             type="range"
             min={5}
-            max={60}
+            max={300}
             step={1}
             value={maxSteps}
+            disabled={!runGuardEnabled}
             onChange={(event) => setMaxSteps(Number(event.target.value))}
             style={{ flex: 1, accentColor: 'var(--cue)' }}
             aria-label="Maximum agent steps per run"
@@ -563,6 +574,11 @@ export function SettingsModal() {
           <span className="mono" style={{ color: 'var(--text)', minWidth: 34, textAlign: 'right' }}>
             {maxSteps}
           </span>
+        </div>
+        <div className="faint" style={{ fontSize: '0.5938rem', marginTop: 4 }}>
+          {runGuardEnabled
+            ? 'The agent stops after this many steps so a loop cannot run forever. Default 150, maximum 300.'
+            : 'Run guard is off: the agent keeps working until it finishes or you press Stop.'}
         </div>
         <label className="switch" style={{ marginTop: 8 }}>
           <input

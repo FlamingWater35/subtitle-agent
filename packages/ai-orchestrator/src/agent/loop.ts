@@ -42,7 +42,8 @@ export type AgentRunEvent =
       provider: string;
       model: string;
       tools: string[];
-      maxSteps: number;
+      /** null means the user disabled the step run guard. */
+      maxSteps: number | null;
     }
   | { type: 'assistant'; message: ChatMessage; step: number }
   | { type: 'tool_started'; tool: AgentToolEvent }
@@ -72,7 +73,8 @@ export interface AgentRunInput {
   messages: ChatMessage[];
   tools: AgentToolDefinition<any>[];
   toolContext: AgentToolContext;
-  maxSteps?: number;
+  /** Omit for the default guard (150 steps); pass null to disable the step guard. */
+  maxSteps?: number | null;
   maxTokens?: number;
   temperature?: number;
   allowDestructive?: boolean;
@@ -139,7 +141,8 @@ function ensureImageBudget(messages: ChatMessage[], cap: number): ChatMessage[] 
  */
 export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
   const emit = (event: AgentRunEvent) => input.onEvent?.(event);
-  const maxSteps = Math.max(1, Math.min(100, input.maxSteps ?? 25));
+  const maxSteps =
+    input.maxSteps === null ? null : Math.max(1, Math.min(300, input.maxSteps ?? 150));
   const toolContext: AgentToolContext = { ...input.toolContext, allowDestructive: input.allowDestructive ?? false };
   const tools = input.tools;
   const schemas = tools.map(toToolSchema);
@@ -174,7 +177,7 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
   };
 
   try {
-    while (steps < maxSteps) {
+    while (maxSteps === null || steps < maxSteps) {
       if (input.signal?.aborted) return finish('aborted', 'Run stopped by the user.');
       steps += 1;
 

@@ -24,6 +24,8 @@ import {
   shapeToDrawing,
   snapEventsToSpeech,
   srtInlineToAss,
+  subtitleMatchesSearch,
+  subtitlePlainText,
   type SpeechSegment,
 } from '@subtitle-agent/core-domain';
 import type {
@@ -196,8 +198,17 @@ const shiftTimingSchema = z.object({
 });
 
 function lineLabel(event: { index: number; startMs: number; endMs: number; style: string; actor: string; rawText: string; id: string }): string {
-  const text = event.rawText.replace(/\s+/g, ' ').slice(0, 220);
-  return `#${event.index + 1} [${event.id}] ${formatClock(event.startMs)}–${formatClock(event.endMs)} ${event.style}${event.actor ? ` (${event.actor})` : ''}: ${text}`;
+  const raw = event.rawText.replace(/\s+/g, ' ').trim();
+  const truncated = raw.length > 220;
+  const text = truncated ? `${raw.slice(0, 220)}…` : raw;
+  const plain = subtitlePlainText(event.rawText).replace(/\s+/g, ' ').trim();
+  const markupLength = (event.rawText.match(/\{[^}]*\}|<[^>]*>|\\[Nnh]/g) ?? []).join('').length;
+  // Long tag-heavy lines must not hide their dialogue behind an overridden preview.
+  const displayNote =
+    plain && plain !== raw && (truncated || markupLength > raw.length * 0.35)
+      ? `\n  ↳ text: ${plain.slice(0, 240)}${plain.length > 240 ? '…' : ''}`
+      : '';
+  return `#${event.index + 1} [${event.id}] ${formatClock(event.startMs)}–${formatClock(event.endMs)} ${event.style}${event.actor ? ` (${event.actor})` : ''}: ${text}${displayNote}`;
 }
 
 function summarizeChanges(changes: EventChange[]): string {
@@ -265,33 +276,40 @@ const querySubtitlesSchema = z.object({
   search_text: z.string().max(300).optional(),
   style: z.string().optional(),
   category: z.enum(['dialogue', 'sign', 'karaoke', 'note']).optional(),
-  limit: z.number().int().min(1).max(50).default(30),
+  limit: z.number().int().min(1).max(50).default(50),
   offset: z.number().int().min(0).default(0),
 });
 
 const querySubtitlesTool: AgentToolDefinition<z.infer<typeof querySubtitlesSchema>> = {
   name: 'query_subtitles',
   description:
-    'Read a page of subtitle lines. Filter by time range, text, style, or category. Returns stable ids for editing. Max 50 lines per page; use offset to paginate.',
+    'Read a page of subtitle lines. Filter by time range, text, style, or category. Text search matches both the raw line and its displayed text, ignoring ASS override tags, hard line breaks, HTML tags, entities, punctuation, case, and word order. Returns stable ids for editing. Max 50 lines per page; when more lines exist, the result reports the next offset to request.',
   mode: 'all',
   schema: querySubtitlesSchema,
   async execute(input, ctx) {
     const doc = ctx.getDocument();
-    const search = input.search_text?.toLowerCase();
+    const search = input.search_text?.trim();
     const filtered = doc.events.filter((event) => {
       if (input.start_ms !== undefined && event.endMs < input.start_ms) return false;
       if (input.end_ms !== undefined && event.startMs > input.end_ms) return false;
       if (input.style && event.style !== input.style) return false;
       if (input.category && event.category !== input.category) return false;
-      if (search && !event.rawText.toLowerCase().includes(search)) return false;
+      if (search && !subtitleMatchesSearch(event.rawText, search)) return false;
       return true;
     });
-    const page = filtered.slice(input.offset, input.offset + input.limit);
+    const offset = input.offset ?? 0;
+    const limit = input.limit ?? 50;
+    const page = filtered.slice(offset, offset + limit);
+    const nextOffset = offset + page.length;
+    const more =
+      nextOffset < filtered.length
+        ? ` More lines are available: call query_subtitles with offset=${nextOffset}.`
+        : '';
     const content =
       page.length === 0
         ? `No lines matched. Total in document: ${doc.events.length}.`
         : [
-            `${filtered.length} matching lines; showing ${input.offset + 1}–${input.offset + page.length}.`,
+            `${filtered.length} matching lines; showing ${offset + 1}–${nextOffset}.${more}`,
             ...page.map(lineLabel),
           ].join('\n');
     return {
@@ -299,7 +317,7 @@ const querySubtitlesTool: AgentToolDefinition<z.infer<typeof querySubtitlesSchem
       meta: {
         total: filtered.length,
         returned: page.length,
-        hasMore: input.offset + page.length < filtered.length,
+        hasMore: nextOffset < filtered.length,
       },
     };
   },

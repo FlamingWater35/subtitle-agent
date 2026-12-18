@@ -17,6 +17,9 @@ when a version section is missing.
 - Optional `max_edge_px` on `inspect_frame`, so the agent can request native-resolution
   detail when a sign or fine text needs it. Frames are JPEG-encoded and capped at 1280 px
   by default.
+- Run guard setting: 150 steps by default, adjustable up to 300, with an enable/disable
+  toggle in Settings. Disabling it lets a run continue until the agent finishes or the
+  user presses Stop. The old saved 25-step default migrates to 150.
 
 ### Changed
 
@@ -26,6 +29,13 @@ when a version section is missing.
   cache the system prompt and tool schema for lower token cost.
 - Fix overlaps adjusts dialogue cues only; layered signs, vector drawings and karaoke keep
   their timing and composition.
+- `query_subtitles` finds text through ASS override tags, hard line breaks, inline HTML,
+  entities, punctuation, full-width characters and word-order differences. The default
+  page size is 50 and the result reports the next offset when more lines exist.
+- Frame extraction, contact sheets, scene/speech analysis, waveform extraction, burn-in
+  verification and color sampling now run on blocking worker threads instead of the
+  desktop UI thread; agent chat items are memoized and streaming no longer restarts a
+  smooth-scroll animation on every tool update.
 
 ## [1.3.0] - 2026-12-17
 

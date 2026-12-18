@@ -18,6 +18,7 @@ interface StoredProvider {
   config: ProviderConfig;
   maxSteps: number;
   autoApproveDestructive?: boolean;
+  runGuardEnabled?: boolean;
 }
 
 function defaultConfig(): ProviderConfig {
@@ -38,7 +39,12 @@ function readStored(): StoredProvider | null {
   }
 }
 
-function persist(config: ProviderConfig, maxSteps: number, autoApproveDestructive: boolean): void {
+function persist(
+  config: ProviderConfig,
+  maxSteps: number,
+  autoApproveDestructive: boolean,
+  runGuardEnabled: boolean,
+): void {
   try {
     const { apiKeyRef: _apiKeyRef, ...safe } = config;
     localStorage.setItem(
@@ -47,6 +53,7 @@ function persist(config: ProviderConfig, maxSteps: number, autoApproveDestructiv
         config: { ...safe, apiKeyRef: config.apiKeyRef },
         maxSteps,
         autoApproveDestructive,
+        runGuardEnabled,
       }),
     );
   } catch {
@@ -57,6 +64,7 @@ function persist(config: ProviderConfig, maxSteps: number, autoApproveDestructiv
 interface SettingsState {
   config: ProviderConfig;
   maxSteps: number;
+  runGuardEnabled: boolean;
   autoApproveDestructive: boolean;
   hasKey: boolean;
   keyBackend: 'keyring' | 'webcrypto' | 'memory' | null;
@@ -70,6 +78,7 @@ interface SettingsState {
   update(patch: Partial<ProviderConfig>): void;
   updateCapabilities(patch: Partial<ProviderConfig['capabilities']>): void;
   setMaxSteps(value: number): void;
+  setRunGuardEnabled(value: boolean): void;
   setAutoApproveDestructive(value: boolean): void;
   refreshKeyStatus(): Promise<void>;
   saveKey(key: string): Promise<boolean>;
@@ -81,7 +90,8 @@ interface SettingsState {
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   config: defaultConfig(),
-  maxSteps: 25,
+  maxSteps: 150,
+  runGuardEnabled: true,
   autoApproveDestructive: false,
   hasKey: false,
   keyBackend: null,
@@ -93,6 +103,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   async initialize() {
     const stored = readStored();
     const config = stored?.config ? { ...defaultConfig(), ...stored.config } : defaultConfig();
+    const storedSteps =
+      typeof stored?.maxSteps === 'number' && Number.isFinite(stored.maxSteps)
+        ? stored.maxSteps
+        : undefined;
     const platform = useProjectStore.getState().platform;
     let hasKey = false;
     let keyBackend: SettingsState['keyBackend'] = null;
@@ -106,7 +120,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
     set({
       config,
-      maxSteps: Math.max(1, Math.min(60, stored?.maxSteps ?? 25)),
+      // 25 was the old fixed default; migrate it to the new 150-step default while
+      // preserving any deliberately customized value.
+      maxSteps: Math.max(
+        1,
+        Math.min(300, Math.round(storedSteps === undefined || storedSteps === 25 ? 150 : storedSteps)),
+      ),
+      runGuardEnabled: stored?.runGuardEnabled ?? true,
       autoApproveDestructive: stored?.autoApproveDestructive ?? false,
       hasKey,
       keyBackend,
@@ -138,7 +158,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         .then((value) => set({ hasKey: Boolean(value) }))
         .catch(() => set({ hasKey: false }));
     }
-    persist(config, get().maxSteps, get().autoApproveDestructive);
+    persist(config, get().maxSteps, get().autoApproveDestructive, get().runGuardEnabled);
   },
 
   setModel(modelId) {
@@ -148,30 +168,35 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       modelId,
     };
     set({ config: next, probeResult: null, probeError: null });
-    persist(next, get().maxSteps, get().autoApproveDestructive);
+    persist(next, get().maxSteps, get().autoApproveDestructive, get().runGuardEnabled);
   },
 
   update(patch) {
     const next = { ...get().config, ...patch };
     set({ config: next });
-    persist(next, get().maxSteps, get().autoApproveDestructive);
+    persist(next, get().maxSteps, get().autoApproveDestructive, get().runGuardEnabled);
   },
 
   updateCapabilities(patch) {
     const next = { ...get().config, capabilities: { ...get().config.capabilities, ...patch } };
     set({ config: next });
-    persist(next, get().maxSteps, get().autoApproveDestructive);
+    persist(next, get().maxSteps, get().autoApproveDestructive, get().runGuardEnabled);
   },
 
   setMaxSteps(value) {
-    const maxSteps = Math.max(1, Math.min(60, Math.round(value)));
+    const maxSteps = Math.max(1, Math.min(300, Math.round(value)));
     set({ maxSteps });
-    persist(get().config, maxSteps, get().autoApproveDestructive);
+    persist(get().config, maxSteps, get().autoApproveDestructive, get().runGuardEnabled);
+  },
+
+  setRunGuardEnabled(value) {
+    set({ runGuardEnabled: value });
+    persist(get().config, get().maxSteps, get().autoApproveDestructive, value);
   },
 
   setAutoApproveDestructive(value) {
     set({ autoApproveDestructive: value });
-    persist(get().config, get().maxSteps, value);
+    persist(get().config, get().maxSteps, value, get().runGuardEnabled);
   },
 
   async saveKey(key) {
@@ -256,7 +281,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   persist() {
-    persist(get().config, get().maxSteps, get().autoApproveDestructive);
+    persist(get().config, get().maxSteps, get().autoApproveDestructive, get().runGuardEnabled);
   },
 
   resetProbe() {

@@ -306,7 +306,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         messages,
         tools: getToolsForMode(project.document.format, project.sources.length > 0),
         toolContext,
-        maxSteps: settings.getState().maxSteps,
+        maxSteps: settings.getState().runGuardEnabled ? settings.getState().maxSteps : null,
         allowDestructive,
         signal: controller.signal,
         onEvent: (event) => {
@@ -426,7 +426,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             {
               id: itemId('max-steps'),
               kind: 'notice',
-              text: `Stopped at the ${result.steps}-step limit. Review the changes, then continue with a narrower request.`,
+              text: `Stopped at the ${result.steps}-step run guard. Review the changes, then continue with a narrower request or adjust the run guard in Settings.`,
               meta: 'Step limit',
             },
           ],

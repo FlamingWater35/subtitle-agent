@@ -262,6 +262,28 @@ describe('agent tools', () => {
     const result = await tool.execute({ search_text: 'the', limit: 2, offset: 0 }, context);
     expect(result.content).toContain('the');
     expect(result.meta?.hasMore).toBe(true);
+    expect(result.content).toContain('offset=2');
+  });
+
+  it('finds normal text through ASS tags, line breaks, and punctuation', async () => {
+    const { context } = createContext();
+    const doc = structuredClone(context.getDocument());
+    const cue = doc.events[0]!;
+    doc.events[0] = {
+      ...cue,
+      rawText: '{\\an8\\pos(205,175)\\fad(300,250)}清\\N风\\N洞',
+    };
+    context.getDocument = () => doc;
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'query_subtitles')!;
+
+    const byPhrase = await tool.execute({ search_text: '清风洞' }, context);
+    expect(byPhrase.content).toContain(cue.id);
+    const byWords = await tool.execute({ search_text: '洞 风' }, context);
+    expect(byWords.content).toContain(cue.id);
+    expect(byPhrase.content).toContain('↳ text: 清 风 洞');
+
+    const missing = await tool.execute({ search_text: 'Qingfeng' }, context);
+    expect(missing.content).toContain('No lines matched');
   });
 
   it('applies a batch update through the dispatcher', async () => {
@@ -695,6 +717,48 @@ describe('agent loop', () => {
     expect(result.usage.totalTokens).toBe(165);
     const secondBody = JSON.parse(String(http.requests[1]?.init.body));
     expect(JSON.stringify(secondBody.messages)).toContain('"role":"tool"');
+  });
+
+  it('uses a 150-step default guard, caps at 300, and can be disabled', async () => {
+    const { context } = createContext();
+    const guards: Array<number | null> = [];
+    const base = {
+      provider: config,
+      apiKey: '',
+      systemPrompt: 'You are a subtitle editor.',
+      messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Say done.' }] }],
+      tools: getToolsForMode('ass', false),
+      toolContext: context,
+      onEvent: (event: { type: string; maxSteps?: number | null }) => {
+        if (event.type === 'run_started') guards.push(event.maxSteps ?? null);
+      },
+    };
+
+    const defaults = await runAgent({
+      ...base,
+      http: new MockHttp([() => contentResponse('Done.')]),
+    });
+    expect(defaults.status).toBe('completed');
+
+    const capped = await runAgent({
+      ...base,
+      maxSteps: 500,
+      http: new MockHttp([() => contentResponse('Done.')]),
+    });
+    expect(capped.status).toBe('completed');
+
+    const disabled = await runAgent({
+      ...base,
+      maxSteps: null,
+      http: new MockHttp([
+        () => toolCallResponse('query_subtitles', { search_text: 'the', limit: 1 }),
+        () => toolCallResponse('query_subtitles', { search_text: 'the', limit: 1 }),
+        () => contentResponse('Done.'),
+      ]),
+    });
+    expect(disabled.status).toBe('completed');
+    expect(disabled.steps).toBe(3);
+    expect(guards).toEqual([150, 300, null]);
   });
 
   it('returns needs_approval without applying a destructive batch', async () => {

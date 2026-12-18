@@ -223,7 +223,7 @@ The release workflow runs only for `v*` tags or manual dispatch. It adds the new
 ## ⚡ Performance & Tuning
 
 - **Use a vision model.** Text-only models are flagged and Send is blocked. Run **Test vision & tool call** after changing a model id or local server.
-- **Keep runs bounded.** The default 25-step limit suits most edits. Prefer small batches and review diffs; keep **Auto-approve destructive edits** off while experimenting.
+- **Keep runs bounded.** The run guard defaults to 150 steps and can be set up to 300 in **Settings**, or switched off entirely when a long typesetting pass needs to run until it finishes or you press **Stop**. Prefer small batches and review diffs; keep **Auto-approve destructive edits** off while experimenting.
 - **Let the agent work cheaply.** It reads local scene and speech-activity data first, uses tiled contact sheets, requests higher-resolution frames only where needed, and verifies its own typesetting with rendered frames. Earlier-turn images are removed before each new request and old payloads are compacted in long runs. Anthropic requests also cache the system prompt and tool schema.
 - **Large MKV/HEVC files may take a moment.** Subtitle Agent builds a seekable playback proxy in the background, caches it for later opens, and still uses the original source for frame inspection.
 - **Prefer system or embedded fonts** for exact ASS fidelity. Google Fonts are downloaded on demand; the bundled Noto Sans SC/KR fallback keeps CJK lines readable even when a style names a Latin-only font.

@@ -86,6 +86,15 @@ test.describe('launcher and demo workspace', () => {
     await expect(
       page.getByRole('checkbox', { name: /Auto-approve destructive edits/i }),
     ).not.toBeChecked();
+    const guard = page.getByRole('checkbox', { name: /Enable run guard/i });
+    const guardSlider = page.getByRole('slider', { name: 'Maximum agent steps per run' });
+    await expect(guard).toBeChecked();
+    await expect(guardSlider).toHaveValue('150');
+    await expect(guardSlider).toHaveAttribute('max', '300');
+    await guard.uncheck();
+    await expect(guardSlider).toBeDisabled();
+    await guard.check();
+    await expect(guardSlider).toBeEnabled();
   });
 
   test('shows an update indicator and a release link when self-update is unavailable', async ({

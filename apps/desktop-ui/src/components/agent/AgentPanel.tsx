@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -42,7 +42,7 @@ function StatusIcon({ status }: { status: AgentToolView['status'] }) {
 
 type ToolImage = { dataUrl: string; alt: string };
 
-function ToolCard({
+const ToolCard = memo(function ToolCard({
   tool,
   onOpenImage,
 }: {
@@ -122,9 +122,9 @@ function ToolCard({
       ) : null}
     </div>
   );
-}
+});
 
-function ChatItem({
+const ChatItem = memo(function ChatItem({
   item,
   onOpenImage,
 }: {
@@ -172,7 +172,7 @@ function ChatItem({
       </div>
     </div>
   );
-}
+});
 
 function TemplateButton({
   template,
@@ -282,7 +282,12 @@ export function AgentPanel() {
     const grew = items.length > lastCountRef.current;
     lastCountRef.current = items.length;
     if (atBottom) {
-      element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+      // Keep up with streaming updates without stacking smooth-scroll animations;
+      // reserve the animated jump for explicit "Jump to latest" clicks.
+      if (grew) {
+        if (running) element.scrollTop = element.scrollHeight;
+        else element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+      }
     } else if (grew) {
       setHasNew(true);
     }

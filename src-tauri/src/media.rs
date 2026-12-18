@@ -365,9 +365,13 @@ pub async fn media_prepare_playback(
 }
 
 #[tauri::command]
-pub fn media_probe(state: State<'_, AppState>, r#ref: String) -> Result<MediaMetadata, String> {
+pub async fn media_probe(state: State<'_, AppState>, r#ref: String) -> Result<MediaMetadata, String> {
     let path = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    let probe = probe_json(&path).map_err(|error| error.to_string())?;
+    let probe_path = path.clone();
+    let probe = tauri::async_runtime::spawn_blocking(move || probe_json(&probe_path))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     let streams = probe
         .get("streams")
         .and_then(|value| value.as_array())
@@ -609,7 +613,7 @@ fn label(ms: f64) -> String {
 }
 
 #[tauri::command]
-pub fn extract_frames(
+pub async fn extract_frames(
     state: State<'_, AppState>,
     request: FrameRequest,
 ) -> Result<Vec<FrameImage>, String> {
@@ -617,31 +621,37 @@ pub fn extract_frames(
         .path_of(&request.r#ref)
         .map_err(|error| error.to_string())?;
     let work = state.data_dir.join("cache");
-    let (filters, ass_path) =
-        subtitle_filter(&request, &work).map_err(|error| error.to_string())?;
-    let mut frames = Vec::new();
-    for timestamp in &request.timestamps_ms {
-        let (bytes, width, height) = extract_single(&source, *timestamp, &filters, &work)
-            .map_err(|error| error.to_string())?;
-        // Frames sent to a vision model are capped by the caller. Re-encode as
-        // JPEG so a full-resolution PNG does not bloat every follow-up request.
-        let jpeg = encode_jpeg(&bytes, 85).map_err(|error| error.to_string())?;
-        frames.push(FrameImage {
-            timestamp_ms: *timestamp,
-            data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg)),
-            width,
-            height,
-            label: label(*timestamp),
-        });
-    }
-    if let Some(path) = ass_path {
-        let _ = std::fs::remove_file(path);
-    }
-    Ok(frames)
+    // Frame extraction decodes video, runs FFmpeg and encodes JPEGs. Keep it off
+    // the Tauri main thread so the workspace stays responsive while the agent inspects.
+    tauri::async_runtime::spawn_blocking(move || {
+        let (filters, ass_path) =
+            subtitle_filter(&request, &work).map_err(|error| error.to_string())?;
+        let mut frames = Vec::new();
+        for timestamp in &request.timestamps_ms {
+            let (bytes, width, height) = extract_single(&source, *timestamp, &filters, &work)
+                .map_err(|error| error.to_string())?;
+            // Frames sent to a vision model are capped by the caller. Re-encode as
+            // JPEG so a full-resolution PNG does not bloat every follow-up request.
+            let jpeg = encode_jpeg(&bytes, 85).map_err(|error| error.to_string())?;
+            frames.push(FrameImage {
+                timestamp_ms: *timestamp,
+                data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg)),
+                width,
+                height,
+                label: label(*timestamp),
+            });
+        }
+        if let Some(path) = ass_path {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(frames)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn create_contact_sheet(
+pub async fn create_contact_sheet(
     state: State<'_, AppState>,
     request: ContactSheetRequest,
 ) -> Result<ContactSheetResult, String> {
@@ -649,73 +659,79 @@ pub fn create_contact_sheet(
         .path_of(&request.r#ref)
         .map_err(|error| error.to_string())?;
     let work = state.data_dir.join("cache");
-    let count = request.max_frames.clamp(4, 12) as usize;
-    let columns = request.columns.unwrap_or(3).clamp(2, 4) as usize;
-    let rows = count.div_ceil(columns);
-    let timestamps = choose_timestamps(&request, count);
-    let frame_request = FrameRequest {
-        r#ref: request.r#ref.clone(),
-        timestamps_ms: timestamps.clone(),
-        width: Some(426),
-        height: Some(240),
-        crop_norm: None,
-        show_coordinate_grid: false,
-        render_subtitles: request.render_subtitles,
-        ass_text: request.ass_text.clone(),
-        fonts_dir: None,
-    };
-    let (filters, ass_path) =
-        subtitle_filter(&frame_request, &work).map_err(|error| error.to_string())?;
-    let tile_width = 426u32;
-    let tile_height = 240u32;
-    let mut sheet: RgbImage = ImageBuffer::from_pixel(
-        tile_width * columns as u32,
-        tile_height * rows as u32,
-        Rgb([8, 10, 14]),
-    );
-    let mut frames = Vec::new();
-    for (index, timestamp) in timestamps.iter().enumerate() {
-        let (bytes, width, height) = extract_single(&source, *timestamp, &filters, &work)
+    // Building a contact sheet runs FFmpeg once per tile plus image compositing.
+    // Offload the full pass so the UI thread is never blocked during a tool call.
+    tauri::async_runtime::spawn_blocking(move || {
+        let count = request.max_frames.clamp(4, 12) as usize;
+        let columns = request.columns.unwrap_or(3).clamp(2, 4) as usize;
+        let rows = count.div_ceil(columns);
+        let timestamps = choose_timestamps(&request, count);
+        let frame_request = FrameRequest {
+            r#ref: request.r#ref.clone(),
+            timestamps_ms: timestamps.clone(),
+            width: Some(426),
+            height: Some(240),
+            crop_norm: None,
+            show_coordinate_grid: false,
+            render_subtitles: request.render_subtitles,
+            ass_text: request.ass_text.clone(),
+            fonts_dir: None,
+        };
+        let (filters, ass_path) =
+            subtitle_filter(&frame_request, &work).map_err(|error| error.to_string())?;
+        let tile_width = 426u32;
+        let tile_height = 240u32;
+        let mut sheet: RgbImage = ImageBuffer::from_pixel(
+            tile_width * columns as u32,
+            tile_height * rows as u32,
+            Rgb([8, 10, 14]),
+        );
+        let mut frames = Vec::new();
+        for (index, timestamp) in timestamps.iter().enumerate() {
+            let (bytes, width, height) = extract_single(&source, *timestamp, &filters, &work)
+                .map_err(|error| error.to_string())?;
+            let decoded = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+            let thumbnail = decoded.resize_exact(
+                tile_width,
+                tile_height,
+                image::imageops::FilterType::Triangle,
+            );
+            let rgb = thumbnail.to_rgb8();
+            let column = (index % columns) as u32;
+            let row = (index / columns) as u32;
+            image::imageops::overlay(
+                &mut sheet,
+                &rgb,
+                (column * tile_width) as i64,
+                (row * tile_height) as i64,
+            );
+            frames.push(FrameImage {
+                timestamp_ms: *timestamp,
+                data_url: data_url(&bytes),
+                width,
+                height,
+                label: label(*timestamp),
+            });
+        }
+        if let Some(path) = ass_path {
+            let _ = std::fs::remove_file(path);
+        }
+        let mut jpeg = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82);
+        encoder
+            .encode_image(&image::DynamicImage::ImageRgb8(sheet))
             .map_err(|error| error.to_string())?;
-        let decoded = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
-        let thumbnail = decoded.resize_exact(
-            tile_width,
-            tile_height,
-            image::imageops::FilterType::Triangle,
-        );
-        let rgb = thumbnail.to_rgb8();
-        let column = (index % columns) as u32;
-        let row = (index / columns) as u32;
-        image::imageops::overlay(
-            &mut sheet,
-            &rgb,
-            (column * tile_width) as i64,
-            (row * tile_height) as i64,
-        );
-        frames.push(FrameImage {
-            timestamp_ms: *timestamp,
-            data_url: data_url(&bytes),
-            width,
-            height,
-            label: label(*timestamp),
-        });
-    }
-    if let Some(path) = ass_path {
-        let _ = std::fs::remove_file(path);
-    }
-    let mut jpeg = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82);
-    encoder
-        .encode_image(&image::DynamicImage::ImageRgb8(sheet))
-        .map_err(|error| error.to_string())?;
-    let _ = rows;
-    Ok(ContactSheetResult {
-        data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg)),
-        width: tile_width * columns as u32,
-        height: tile_height * rows as u32,
-        frames,
-        generated_at_ms: crate::state::now_ms() as f64,
+        let _ = rows;
+        Ok(ContactSheetResult {
+            data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg)),
+            width: tile_width * columns as u32,
+            height: tile_height * rows as u32,
+            frames,
+            generated_at_ms: crate::state::now_ms() as f64,
+        })
     })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn choose_timestamps(request: &ContactSheetRequest, count: usize) -> Vec<f64> {
@@ -749,63 +765,70 @@ fn choose_timestamps(request: &ContactSheetRequest, count: usize) -> Vec<f64> {
 }
 
 #[tauri::command]
-pub fn analyze_scenes(state: State<'_, AppState>, r#ref: String) -> Result<SceneAnalysis, String> {
+pub async fn analyze_scenes(
+    state: State<'_, AppState>,
+    r#ref: String,
+) -> Result<SceneAnalysis, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    let output = command_for(&ffmpeg())
-        .args([
-            "-hide_banner",
-            "-nostats",
-            "-i",
-            &source.to_string_lossy(),
-            "-vf",
-            "select='gt(scene,0.3)',metadata=print",
-            "-an",
-            "-f",
-            "null",
-            "-",
-        ])
-        .output()
-        .map_err(|error| format!("FFmpeg is not available: {error}"))?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut scenes = Vec::new();
-    for line in stderr.lines() {
-        if let Some(rest) = line.split("pts_time:").nth(1) {
-            if let Ok(value) = rest.trim().parse::<f64>() {
-                scenes.push(value * 1000.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let output = command_for(&ffmpeg())
+            .args([
+                "-hide_banner",
+                "-nostats",
+                "-i",
+                &source.to_string_lossy(),
+                "-vf",
+                "select='gt(scene,0.3)',metadata=print",
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .map_err(|error| format!("FFmpeg is not available: {error}"))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut scenes = Vec::new();
+        for line in stderr.lines() {
+            if let Some(rest) = line.split("pts_time:").nth(1) {
+                if let Ok(value) = rest.trim().parse::<f64>() {
+                    scenes.push(value * 1000.0);
+                }
             }
         }
-    }
-    scenes.sort_by(|a, b| a.total_cmp(b));
-    scenes.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        scenes.sort_by(|a, b| a.total_cmp(b));
+        scenes.dedup_by(|a, b| (*a - *b).abs() < 1.0);
 
-    let silence = command_for(&ffmpeg())
-        .args([
-            "-hide_banner",
-            "-nostats",
-            "-i",
-            &source.to_string_lossy(),
-            "-af",
-            "silencedetect=n=-35dB:d=0.6",
-            "-f",
-            "null",
-            "-",
-        ])
-        .output()
-        .map_err(|error| format!("FFmpeg is not available: {error}"))?;
-    let silence_text = String::from_utf8_lossy(&silence.stderr);
-    let duration_ms = probe_json(&source)
-        .ok()
-        .and_then(|probe| {
-            let format = probe.get("format")?;
-            let value = number(format, "duration") * 1000.0;
-            (value.is_finite() && value > 0.0).then_some(value)
+        let silence = command_for(&ffmpeg())
+            .args([
+                "-hide_banner",
+                "-nostats",
+                "-i",
+                &source.to_string_lossy(),
+                "-af",
+                "silencedetect=n=-35dB:d=0.6",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .map_err(|error| format!("FFmpeg is not available: {error}"))?;
+        let silence_text = String::from_utf8_lossy(&silence.stderr);
+        let duration_ms = probe_json(&source)
+            .ok()
+            .and_then(|probe| {
+                let format = probe.get("format")?;
+                let value = number(format, "duration") * 1000.0;
+                (value.is_finite() && value > 0.0).then_some(value)
+            })
+            .unwrap_or(0.0);
+        let speech = parse_speech_segments(&silence_text, duration_ms);
+        Ok(SceneAnalysis {
+            scene_boundaries_ms: scenes,
+            speech_segments: speech,
         })
-        .unwrap_or(0.0);
-    let speech = parse_speech_segments(&silence_text, duration_ms);
-    Ok(SceneAnalysis {
-        scene_boundaries_ms: scenes,
-        speech_segments: speech,
     })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Converts FFmpeg `silencedetect` output into speech/audio activity ranges.
@@ -853,84 +876,92 @@ fn parse_speech_segments(stderr: &str, duration_ms: f64) -> Vec<SpeechSegment> {
 }
 
 #[tauri::command]
-pub fn extract_waveform(
+pub async fn extract_waveform(
     state: State<'_, AppState>,
     r#ref: String,
     samples_per_second: Option<u32>,
 ) -> Result<Vec<f64>, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
     let rate = samples_per_second.unwrap_or(12).clamp(2, 120) as usize;
-    let output = command_for(&ffmpeg())
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            &source.to_string_lossy(),
-            "-ac",
-            "1",
-            "-ar",
-            "8000",
-            "-f",
-            "s16le",
-            "-",
-        ])
-        .output()
-        .map_err(|error| format!("FFmpeg is not available: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not extract audio: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let samples: Vec<i16> = output
-        .stdout
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
-    let bucket = (8000 / rate).max(1);
-    let mut peaks = Vec::new();
-    for chunk in samples.chunks(bucket) {
-        let peak = chunk
-            .iter()
-            .map(|sample| (*sample as f64).abs() / 32768.0)
-            .fold(0.0_f64, f64::max)
-            .min(1.0);
-        peaks.push((peak * 1000.0).round() / 1000.0);
-    }
-    Ok(peaks)
+    tauri::async_runtime::spawn_blocking(move || {
+        let output = command_for(&ffmpeg())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                &source.to_string_lossy(),
+                "-ac",
+                "1",
+                "-ar",
+                "8000",
+                "-f",
+                "s16le",
+                "-",
+            ])
+            .output()
+            .map_err(|error| format!("FFmpeg is not available: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Could not extract audio: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let samples: Vec<i16> = output
+            .stdout
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let bucket = (8000 / rate).max(1);
+        let mut peaks = Vec::new();
+        for chunk in samples.chunks(bucket) {
+            let peak = chunk
+                .iter()
+                .map(|sample| (*sample as f64).abs() / 32768.0)
+                .fold(0.0_f64, f64::max)
+                .min(1.0);
+            peaks.push((peak * 1000.0).round() / 1000.0);
+        }
+        Ok(peaks)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn burn_in_frame(
+pub async fn burn_in_frame(
     state: State<'_, AppState>,
     request: FrameRequest,
 ) -> Result<Option<FrameImage>, String> {
     let source = state
         .path_of(&request.r#ref)
         .map_err(|error| error.to_string())?;
-    let Some(ass) = request.ass_text else {
+    let Some(ass) = request.ass_text.clone() else {
         return Ok(None);
     };
     let timestamp = request.timestamps_ms.first().copied().unwrap_or(0.0);
     let work = state.data_dir.join("cache");
-    let ass_path = work.join(format!("verify-{}.ass", uuid::Uuid::new_v4()));
-    std::fs::write(&ass_path, ass).map_err(|error| error.to_string())?;
-    let filters = format!("ass={}", ass_path.to_string_lossy().replace('\\', "/"));
-    let result = extract_single(&source, timestamp, &filters, &work);
-    let _ = std::fs::remove_file(&ass_path);
-    let (bytes, width, height) = result.map_err(|error| error.to_string())?;
-    Ok(Some(FrameImage {
-        timestamp_ms: timestamp,
-        data_url: data_url(&bytes),
-        width,
-        height,
-        label: label(timestamp),
-    }))
+    tauri::async_runtime::spawn_blocking(move || {
+        let ass_path = work.join(format!("verify-{}.ass", uuid::Uuid::new_v4()));
+        std::fs::write(&ass_path, ass).map_err(|error| error.to_string())?;
+        let filters = format!("ass={}", ass_path.to_string_lossy().replace('\\', "/"));
+        let result = extract_single(&source, timestamp, &filters, &work);
+        let _ = std::fs::remove_file(&ass_path);
+        let (bytes, width, height) = result.map_err(|error| error.to_string())?;
+        Ok(Some(FrameImage {
+            timestamp_ms: timestamp,
+            data_url: data_url(&bytes),
+            width,
+            height,
+            label: label(timestamp),
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn sample_color(
+pub async fn sample_color(
     state: State<'_, AppState>,
     r#ref: String,
     timestamp_ms: f64,
@@ -939,22 +970,26 @@ pub fn sample_color(
 ) -> Result<FrameProbeResult, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
     let work = state.data_dir.join("cache");
-    let (bytes, width, height) =
-        extract_single(&source, timestamp_ms, "", &work).map_err(|error| error.to_string())?;
-    let image = image::load_from_memory(&bytes)
-        .map_err(|error| error.to_string())?
-        .to_rgba8();
-    let pixel = image.get_pixel(
-        x.min(width.saturating_sub(1)),
-        y.min(height.saturating_sub(1)),
-    );
-    let [red, green, blue, _] = pixel.0;
-    Ok(FrameProbeResult {
-        timestamp_ms,
-        color_hex: format!("#{red:02X}{green:02X}{blue:02X}"),
-        width,
-        height,
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, width, height) =
+            extract_single(&source, timestamp_ms, "", &work).map_err(|error| error.to_string())?;
+        let image = image::load_from_memory(&bytes)
+            .map_err(|error| error.to_string())?
+            .to_rgba8();
+        let pixel = image.get_pixel(
+            x.min(width.saturating_sub(1)),
+            y.min(height.saturating_sub(1)),
+        );
+        let [red, green, blue, _] = pixel.0;
+        Ok(FrameProbeResult {
+            timestamp_ms,
+            color_hex: format!("#{red:02X}{green:02X}{blue:02X}"),
+            width,
+            height,
+        })
     })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[allow(dead_code)]

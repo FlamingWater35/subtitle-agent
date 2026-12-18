@@ -216,10 +216,19 @@ rebuilds the renderer with that font available. The bundled files live in
 the fallback because JASSUB does not render them reliably. If a bundled file cannot be
 read, system candidates such as Microsoft YaHei, PingFang SC, or Noto Sans CJK are tried.
 
-The loop runs up to `maxStepsPerRun` (25 default). Tool results are compact; image results
+The loop runs up to `maxStepsPerRun` (150 default, 300 maximum), or without a step limit
+when the user disables the run guard in Settings; Stop still aborts immediately. The
+desktop host runs FFmpeg extraction, frame JPEG encoding, contact sheets, scene analysis
+and waveform extraction on blocking worker threads so the workspace stays responsive
+while the agent inspects media. Tool results are compact; image results
 are returned as content blocks with metadata. Failed validation is returned to the model
 as a structured error for self-correction (3 attempts), and destructive batches pause
 for user approval.
+
+`query_subtitles` searches both raw text and displayed text. Override tags, `\N` line
+breaks, inline HTML, entities, full-width characters, punctuation and word order do not
+hide a line; results include a display-text hint for tag-heavy lines and an explicit next
+offset when more lines are available.
 
 `inspect_frame` accepts an optional normalized `crop_norm` (`[x, y, width, height]`, each
 within 0–1 and contained in the frame) for partial-frame close-ups; the returned frame is

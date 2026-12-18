@@ -64,22 +64,26 @@ fn family_name(face: &fontdb::FaceInfo) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn list_system_fonts() -> Vec<FontFamily> {
-    let database = database();
-    let mut families: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for face in database.faces() {
-        if let Some(family) = family_name(face) {
-            families.entry(family).or_default().push(style_name(face));
+pub async fn list_system_fonts() -> Vec<FontFamily> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let database = database();
+        let mut families: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for face in database.faces() {
+            if let Some(family) = family_name(face) {
+                families.entry(family).or_default().push(style_name(face));
+            }
         }
-    }
-    families
-        .into_iter()
-        .map(|(family, mut styles)| {
-            styles.sort();
-            styles.dedup();
-            FontFamily { family, styles }
-        })
-        .collect()
+        families
+            .into_iter()
+            .map(|(family, mut styles)| {
+                styles.sort();
+                styles.dedup();
+                FontFamily { family, styles }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Serialize)]

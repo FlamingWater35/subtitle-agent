@@ -7,6 +7,7 @@ export * from './subtitle/commands.js';
 export * from './subtitle/ass-edit.js';
 export * from './subtitle/overrides.js';
 export * from './subtitle/speech-timing.js';
+export * from './subtitle/search.js';
 export * from './subtitle/shapes.js';
 export * from './glossary/model.js';
 export * from './glossary/matcher.js';

@@ -25,7 +25,7 @@ ${mediaLine}
 The document has ${input.lineCount} lines. There ${input.lineCount === 1 ? 'is' : 'are'} ${input.lineCount} editable line(s).
 
 Operating rules:
-1. Read before writing. Call get_project_overview and query_subtitles to learn ids and context.
+1. Read before writing. Call get_project_overview and query_subtitles to learn ids and context. query_subtitles matches both raw and displayed text, so ASS tags, line breaks, HTML, punctuation and word order do not hide a line. If the result reports more lines with a next offset, request that offset rather than assuming the page is the whole script; tagged lines also include a "text:" preview.
 2. Never invent line ids. Ids come from query_subtitles and are stable.
 3. Times are integer milliseconds. Keep cues readable: avoid durations under 700 ms unless intentionally rapid.
 4. Preserve the author's voice. Fix grammar without flattening character voice. Match established glossary terms exactly.

@@ -239,12 +239,16 @@ fn run_ffmpeg(args: &[String], operation: &str) -> anyhow::Result<()> {
 }
 
 #[tauri::command]
-pub fn media_inspect_streams(
+pub async fn media_inspect_streams(
     state: State<'_, AppState>,
     r#ref: String,
 ) -> Result<MediaStreams, String> {
     let path = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    inspect_path(&path).map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_path(&path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn extract_subtitle_blocking(
@@ -316,14 +320,18 @@ fn extract_subtitle_blocking(
 }
 
 #[tauri::command]
-pub fn media_extract_subtitle(
+pub async fn media_extract_subtitle(
     state: State<'_, AppState>,
     r#ref: String,
     stream_index: u32,
 ) -> Result<EmbeddedSubtitle, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    extract_subtitle_blocking(&source, stream_index, &state.cache_dir.join("tracks"))
-        .map_err(|error| error.to_string())
+    let work = state.cache_dir.join("tracks");
+    tauri::async_runtime::spawn_blocking(move || {
+        extract_subtitle_blocking(&source, stream_index, &work).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn extract_fonts_blocking(source: &Path, work: &Path) -> anyhow::Result<Vec<EmbeddedFontPayload>> {
@@ -373,13 +381,17 @@ fn extract_fonts_blocking(source: &Path, work: &Path) -> anyhow::Result<Vec<Embe
 }
 
 #[tauri::command]
-pub fn media_extract_fonts(
+pub async fn media_extract_fonts(
     state: State<'_, AppState>,
     r#ref: String,
 ) -> Result<Vec<EmbeddedFontPayload>, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
-    extract_fonts_blocking(&source, &state.cache_dir.join("attachments"))
-        .map_err(|error| error.to_string())
+    let work = state.cache_dir.join("attachments");
+    tauri::async_runtime::spawn_blocking(move || {
+        extract_fonts_blocking(&source, &work).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn write_font(
