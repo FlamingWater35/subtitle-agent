@@ -11,5 +11,6 @@ export * from './agent/tools.js';
 export * from './agent/loop.js';
 export * from './agent/compactor.js';
 export * from './agent/frame-planner.js';
+export * from './agent/audio-activity.js';
 export * from './agent/prompts.js';
 export * from './rag/chunker.js';

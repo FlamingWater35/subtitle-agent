@@ -134,4 +134,28 @@ describe('sanitizer', () => {
     expect(result.document.events[0]?.endMs).toBeLessThanOrEqual(1900);
     expect(validateDocument(result.document).some((issue) => issue.code === 'validate.overlap')).toBe(false);
   });
+
+  it('keeps layered signs intact while resolving dialogue overlaps', () => {
+    const doc = createDemoSubtitleDocument();
+    doc.events = [
+      createEvent({ index: 0, startMs: 0, endMs: 2000, rawText: 'A' }),
+      createEvent({
+        index: 1,
+        startMs: 500,
+        endMs: 2500,
+        rawText: 'Sign',
+        category: 'sign',
+      }),
+      createEvent({ index: 2, startMs: 1900, endMs: 3000, rawText: 'B' }),
+    ];
+
+    const result = resolveOverlaps(doc, 150);
+
+    expect(result.fixed).toBe(1);
+    expect(result.document.events.find((event) => event.rawText === 'A')?.endMs).toBe(1890);
+    expect(result.document.events.find((event) => event.rawText === 'Sign')).toMatchObject({
+      startMs: 500,
+      endMs: 2500,
+    });
+  });
 });

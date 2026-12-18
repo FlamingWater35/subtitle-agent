@@ -142,18 +142,32 @@ export class AnthropicProvider implements ProviderAdapter {
     const base = this.config.baseUrl.replace(/\/+$/, '');
     const url = base.endsWith('/v1') ? `${base}/messages` : joinUrl(base, 'v1/messages');
     const converted = toAnthropicMessages(request.messages);
+    const tools = request.tools ?? [];
     const body: Record<string, unknown> = {
       model: this.config.modelId,
       max_tokens: request.maxTokens ?? 4096,
       messages: converted.messages,
-      ...(converted.system ? { system: converted.system } : {}),
-      temperature: request.temperature ?? 0.2,
-      ...(request.tools && request.tools.length > 0
+      ...(converted.system
         ? {
-            tools: request.tools.map((tool) => ({
+            system: [
+              {
+                type: 'text',
+                text: converted.system,
+                cache_control: { type: 'ephemeral' },
+              },
+            ],
+          }
+        : {}),
+      temperature: request.temperature ?? 0.2,
+      ...(tools.length > 0
+        ? {
+            tools: tools.map((tool, index) => ({
               name: tool.name,
               description: tool.description,
               input_schema: tool.parameters,
+              ...(index === tools.length - 1
+                ? { cache_control: { type: 'ephemeral' } }
+                : {}),
             })),
           }
         : {}),

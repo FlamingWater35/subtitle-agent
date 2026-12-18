@@ -109,6 +109,10 @@ export interface MediaMetadata {
   needsProxyRemux: boolean;
   embeddedFontNames: string[];
   sceneBoundariesMs: number[];
+  /** Detected speech/audio activity used for timing tools; optional for older drafts. */
+  speechSegments?: Array<{ startMs: number; endMs: number }>;
+  /** Where speechSegments came from; older drafts without this are treated as analysis. */
+  speechSource?: 'analysis' | 'waveform';
 }
 
 export interface GlossaryEntry {

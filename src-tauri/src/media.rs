@@ -591,6 +591,14 @@ fn data_url(bytes: &[u8]) -> String {
     format!("data:image/png;base64,{}", STANDARD.encode(bytes))
 }
 
+fn encode_jpeg(bytes: &[u8], quality: u8) -> anyhow::Result<Vec<u8>> {
+    let image = image::load_from_memory(bytes)?.to_rgb8();
+    let mut jpeg = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality);
+    encoder.encode_image(&image)?;
+    Ok(jpeg)
+}
+
 fn label(ms: f64) -> String {
     let total_ms = ms.max(0.0).round() as i64;
     let millis = total_ms % 1000;
@@ -615,9 +623,12 @@ pub fn extract_frames(
     for timestamp in &request.timestamps_ms {
         let (bytes, width, height) = extract_single(&source, *timestamp, &filters, &work)
             .map_err(|error| error.to_string())?;
+        // Frames sent to a vision model are capped by the caller. Re-encode as
+        // JPEG so a full-resolution PNG does not bloat every follow-up request.
+        let jpeg = encode_jpeg(&bytes, 85).map_err(|error| error.to_string())?;
         frames.push(FrameImage {
             timestamp_ms: *timestamp,
-            data_url: data_url(&bytes),
+            data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg)),
             width,
             height,
             label: label(*timestamp),
@@ -782,33 +793,63 @@ pub fn analyze_scenes(state: State<'_, AppState>, r#ref: String) -> Result<Scene
         .output()
         .map_err(|error| format!("FFmpeg is not available: {error}"))?;
     let silence_text = String::from_utf8_lossy(&silence.stderr);
-    let mut speech = Vec::new();
-    let mut cursor = 0.0;
-    let mut silence_start: Option<f64> = None;
-    for line in silence_text.lines() {
-        if let Some(rest) = line.split("silence_start:").nth(1) {
-            if let Ok(value) = rest.trim().parse::<f64>() {
-                silence_start = Some(value * 1000.0);
-                if value * 1000.0 > cursor + 120.0 {
-                    speech.push(SpeechSegment {
-                        start_ms: cursor,
-                        end_ms: value * 1000.0,
-                    });
-                }
-            }
-        }
-        if let Some(rest) = line.split("silence_end:").nth(1) {
-            if let Ok(value) = rest.split_whitespace().next().unwrap_or("0").parse::<f64>() {
-                cursor = value * 1000.0;
-                silence_start = None;
-            }
-        }
-    }
-    let _ = silence_start;
+    let duration_ms = probe_json(&source)
+        .ok()
+        .and_then(|probe| {
+            let format = probe.get("format")?;
+            let value = number(format, "duration") * 1000.0;
+            (value.is_finite() && value > 0.0).then_some(value)
+        })
+        .unwrap_or(0.0);
+    let speech = parse_speech_segments(&silence_text, duration_ms);
     Ok(SceneAnalysis {
         scene_boundaries_ms: scenes,
         speech_segments: speech,
     })
+}
+
+/// Converts FFmpeg `silencedetect` output into speech/audio activity ranges.
+/// Ranges shorter than 120 ms are dropped while short silences are preserved.
+fn parse_speech_segments(stderr: &str, duration_ms: f64) -> Vec<SpeechSegment> {
+    let mut speech = Vec::new();
+    let mut cursor = 0.0_f64;
+    let mut in_silence = false;
+    for line in stderr.lines() {
+        if let Some(rest) = line.split("silence_start:").nth(1) {
+            let start_ms = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+                .map(|value| value * 1000.0)
+                .unwrap_or(cursor)
+                .max(cursor);
+            if start_ms > cursor + 120.0 {
+                speech.push(SpeechSegment {
+                    start_ms: cursor,
+                    end_ms: start_ms,
+                });
+            }
+            cursor = start_ms;
+            in_silence = true;
+        }
+        if let Some(rest) = line.split("silence_end:").nth(1) {
+            if let Some(value) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+            {
+                cursor = (value * 1000.0).max(cursor);
+                in_silence = false;
+            }
+        }
+    }
+    if !in_silence && duration_ms > cursor + 120.0 {
+        speech.push(SpeechSegment {
+            start_ms: cursor,
+            end_ms: duration_ms,
+        });
+    }
+    speech
 }
 
 #[tauri::command]
@@ -926,8 +967,8 @@ fn write_temp(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        command_for, crop_filter, extract_single, ffmpeg, subtitle_filter, webview_playable,
-        FrameRequest,
+        command_for, crop_filter, encode_jpeg, extract_single, ffmpeg, parse_speech_segments,
+        subtitle_filter, webview_playable, FrameRequest,
     };
 
     #[test]
@@ -945,6 +986,40 @@ mod tests {
         assert!(!webview_playable("mp4", "h264", "ac3", "yuv420p"));
         assert!(!webview_playable("mp4", "h264", "aac", "yuv420p10le"));
         assert!(!webview_playable("avi", "mpeg4", "mp3", "yuv420p"));
+    }
+
+    #[test]
+    fn speech_segments_include_trailing_audio_and_full_speech() {
+        let segmented = parse_speech_segments(
+            "silence_start: 1.0\nsilence_end: 2.0 | silence_duration: 1.0\nsilence_start: 4.0\nsilence_end: 5.0\n",
+            8_000.0,
+        );
+        assert_eq!(segmented.len(), 3);
+        assert!((segmented[0].end_ms - 1_000.0).abs() < 0.1);
+        assert!((segmented[1].start_ms - 2_000.0).abs() < 0.1);
+        assert!((segmented[1].end_ms - 4_000.0).abs() < 0.1);
+        assert!((segmented[2].start_ms - 5_000.0).abs() < 0.1);
+        assert!((segmented[2].end_ms - 8_000.0).abs() < 0.1);
+
+        let continuous = parse_speech_segments("", 5_000.0);
+        assert_eq!(continuous.len(), 1);
+        assert!((continuous[0].start_ms).abs() < 0.1);
+        assert!((continuous[0].end_ms - 5_000.0).abs() < 0.1);
+
+        let trailing_silence = parse_speech_segments("silence_start: 2.5\n", 5_000.0);
+        assert_eq!(trailing_silence.len(), 1);
+        assert!((trailing_silence[0].end_ms - 2_500.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn reencoded_frames_are_jpeg() {
+        let image = image::RgbImage::from_pixel(2, 2, image::Rgb([20, 40, 60]));
+        let mut png = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let jpeg = encode_jpeg(&png, 85).unwrap();
+        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
     }
 
     #[test]

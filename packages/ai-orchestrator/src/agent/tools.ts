@@ -19,9 +19,12 @@ import {
   diffText,
   getModeCapabilities,
   mergeAssOverrideTags,
+  resolveOverlaps,
   serializeAss,
   shapeToDrawing,
+  snapEventsToSpeech,
   srtInlineToAss,
+  type SpeechSegment,
 } from '@subtitle-agent/core-domain';
 import type {
   ContactSheetResult,
@@ -32,6 +35,11 @@ import type {
 } from '@subtitle-agent/platform-ports';
 import type { ImageContent, ToolSchema } from '../providers/types.js';
 import { estimateTokens } from '../providers/types.js';
+import {
+  buildAudioActivity,
+  formatAudioActivity,
+  speechSegmentsFromPeaks,
+} from './audio-activity.js';
 
 export interface EditsResult {
   applied: boolean;
@@ -72,6 +80,7 @@ export interface AgentToolContext {
   }>): Promise<GlossaryWriteResult>;
   createCheckpoint(label: string): Promise<{ id: string; label: string }>;
   loadEmbeddedSubtitle?(streamIndex: number): Promise<{ lineCount: number; format: string }>;
+  convertSrtToAss?(): Promise<{ lineCount: number }>;
   openVideoExport?(preset: {
     replaceSubtitleIndex?: number | null;
     fontFamilies?: string[];
@@ -104,7 +113,7 @@ export interface AgentToolDefinition<T = unknown> {
   name: string;
   description: string;
   schema: z.ZodType<T>;
-  mode: 'all' | 'ass';
+  mode: 'all' | 'ass' | 'srt';
   execute(input: T, ctx: AgentToolContext): Promise<ToolExecutionResult>;
 }
 
@@ -223,7 +232,7 @@ function requireMedia(ctx: AgentToolContext): { engine: MediaEnginePort; file: F
 const getProjectOverviewTool: AgentToolDefinition<Record<string, never>> = {
   name: 'get_project_overview',
   description:
-    'Return the video resolution, FPS, duration, subtitle format, line count, style names, and scene boundaries. Call this first.',
+    'Return the video resolution, FPS, duration, subtitle format, line count, style names, scene boundaries, and audio-activity status. Call this first.',
   mode: 'all',
   schema: z.object({}),
   async execute(_input, ctx) {
@@ -231,6 +240,7 @@ const getProjectOverviewTool: AgentToolDefinition<Record<string, never>> = {
     const media = ctx.getMedia();
     const caps = getModeCapabilities(ctx.mode);
     const scenes = media?.sceneBoundariesMs ?? [];
+    const speech = media?.speechSegments ?? [];
     const scenePreview = scenes.slice(0, 24).map((value) => formatClock(value));
     const text = [
       `Format: ${doc.format.toUpperCase()}${caps.canTypesetSigns ? ' (typesetting enabled)' : ' (styles disabled)'}`,
@@ -240,6 +250,7 @@ const getProjectOverviewTool: AgentToolDefinition<Record<string, never>> = {
       `Lines: ${doc.events.length} (${doc.events.filter((event) => event.isComment).length} comments)`,
       `Styles: ${Object.keys(doc.styles).join(', ')}`,
       `Scene cuts: ${scenes.length}${scenePreview.length ? ` — ${scenePreview.join(', ')}${scenes.length > 24 ? ' …' : ''}` : ''}`,
+      `Audio activity: ${speech.length > 0 ? `${speech.length} speech segment${speech.length === 1 ? '' : 's'} available via get_audio_activity` : 'none stored yet — get_audio_activity can derive a waveform fallback'}`,
       `Glossary terms: ${ctx.getGlossary().length} · Source chunks available: ${ctx.sourceCount}`,
     ]
       .filter(Boolean)
@@ -460,6 +471,248 @@ const shiftTimingTool: AgentToolDefinition<z.infer<typeof shiftTimingSchema>> = 
   },
 };
 
+async function resolveSpeechActivity(
+  ctx: AgentToolContext,
+): Promise<{ segments: SpeechSegment[]; source: 'analysis' | 'waveform' }> {
+  const media = ctx.getMedia();
+  if (!media) throw new Error('No video is loaded. Open a video with audio first.');
+  const stored = media.speechSegments ?? [];
+  if (stored.length > 0) {
+    return {
+      segments: stored,
+      source: media.speechSource === 'waveform' ? 'waveform' : 'analysis',
+    };
+  }
+  const { engine, file } = requireMedia(ctx);
+  const peaks = await engine.extractWaveform(file, 20);
+  if (peaks.length === 0) {
+    throw new Error('No audio waveform is available. The video may have no audio track.');
+  }
+  return { segments: speechSegmentsFromPeaks(peaks, 20), source: 'waveform' };
+}
+
+const getAudioActivitySchema = z.object({
+  start_ms: ms.optional(),
+  end_ms: ms.optional(),
+  resolution_ms: z.number().int().min(20).max(2_000).default(100),
+  max_bins: z.number().int().min(10).max(400).default(200),
+});
+
+const getAudioActivityTool: AgentToolDefinition<z.infer<typeof getAudioActivitySchema>> = {
+  name: 'get_audio_activity',
+  description:
+    'Read detected speech/audio activity and a compact waveform envelope for a time range. Use it to align cue starts and ends to speech edges. Returns speech segments, silence gaps, and at most max_bins peaks (0–1). This is audio activity, not a transcript. Read-only; range defaults to the whole video.',
+  mode: 'all',
+  schema: getAudioActivitySchema,
+  async execute(input, ctx) {
+    const media = ctx.getMedia();
+    if (!media) throw new Error('No video is loaded. Open a video with audio first.');
+    const duration = media.durationMs > 0 ? Math.round(media.durationMs) : 0;
+    const startMs = Math.max(0, Math.round(input.start_ms ?? 0));
+    const requestedEnd = Math.round(input.end_ms ?? (duration > 0 ? duration : startMs + 1));
+    const endMs = duration > 0 ? Math.min(duration, requestedEnd) : requestedEnd;
+    if (endMs <= startMs) {
+      return {
+        content: `The range must have end_ms greater than start_ms and lie within the video (${formatClock(duration)}).`,
+        isError: true,
+      };
+    }
+    const { engine, file } = requireMedia(ctx);
+    const binMs = Math.max(
+      Math.round(input.resolution_ms),
+      Math.ceil((endMs - startMs) / Math.max(1, input.max_bins)),
+    );
+    const samplesPerSecond = Math.min(120, Math.max(20, Math.ceil(1000 / Math.min(binMs, 100))));
+    const peaks = await engine.extractWaveform(file, samplesPerSecond);
+    if (peaks.length === 0) {
+      return {
+        content:
+          'No audio waveform is available. The video may have no audio track, or this host could not decode it.',
+        isError: true,
+      };
+    }
+    // Waveform-derived segments are deliberately passed as empty so the builder
+    // recomputes them from the requested range and labels the source correctly.
+    const activitySegments =
+      media.speechSource === 'waveform' ? [] : (media.speechSegments ?? []);
+    const activity = buildAudioActivity(peaks, samplesPerSecond, activitySegments, {
+      startMs,
+      endMs,
+      resolutionMs: input.resolution_ms,
+      maxBins: input.max_bins,
+    });
+    return {
+      content: formatAudioActivity(activity),
+      meta: {
+        startMs: activity.startMs,
+        endMs: activity.endMs,
+        binMs: activity.binMs,
+        speechSegments: activity.speechSegments.length,
+        source: activity.source,
+      },
+    };
+  },
+};
+
+const snapSpeechSchema = z.object({
+  target: z
+    .object({
+      ids: z.array(id).max(500).optional(),
+      range_ms: z.tuple([ms, ms]).optional(),
+    })
+    .optional(),
+  mode: z.enum(['both', 'start', 'end']).default('both'),
+  max_shift_ms: z.number().int().min(0).max(2_000).default(400),
+  min_duration_ms: z.number().int().min(100).max(5_000).default(350),
+});
+
+const snapTimingToSpeechTool: AgentToolDefinition<z.infer<typeof snapSpeechSchema>> = {
+  name: 'snap_timing_to_speech',
+  description:
+    'Deterministically align cue start and/or end times to detected speech edges. Targets given ids, a time range, or all lines when target is omitted. Only moves a boundary when the activity edge is within max_shift_ms; never drops cues. This is the agent equivalent of the local Snap to speech quick action.',
+  mode: 'all',
+  schema: snapSpeechSchema,
+  async execute(input, ctx) {
+    const doc = ctx.getDocument();
+    const ids = new Set(input.target?.ids ?? []);
+    const range = input.target?.range_ms;
+    const targets = doc.events.filter((event) => {
+      if (ids.size > 0) return ids.has(event.id);
+      if (range) return event.startMs < range[1] && event.endMs > range[0];
+      return true;
+    });
+    if (targets.length === 0) return { content: 'No lines matched the speech-snap target.', isError: true };
+    let activity: { segments: SpeechSegment[]; source: 'analysis' | 'waveform' };
+    try {
+      activity = await resolveSpeechActivity(ctx);
+    } catch (error) {
+      return {
+        content: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
+    }
+    const result = snapEventsToSpeech(targets, activity.segments, {
+      mode: input.mode,
+      maxShiftMs: input.max_shift_ms,
+      minDurationMs: input.min_duration_ms,
+      lastModifiedBy: 'agent',
+    });
+    const sourceNote =
+      activity.source === 'analysis'
+        ? 'silence analysis'
+        : 'waveform fallback (no stored silence analysis)';
+    if (result.operations.length === 0) {
+      return {
+        content: `No cue boundaries changed. ${result.skipped} cue${result.skipped === 1 ? '' : 's'} were already aligned, shorter than ${input.min_duration_ms} ms, or had no activity edge within ${input.max_shift_ms} ms. Source: ${sourceNote}.`,
+        meta: { changed: 0, skipped: result.skipped, source: activity.source },
+      };
+    }
+    const applied = await ctx.applyEdits(
+      result.operations,
+      `Snap ${result.changed} cue${result.changed === 1 ? '' : 's'} to speech`,
+    );
+    return {
+      content: applied.applied
+        ? `Snapped ${result.changed} cue${result.changed === 1 ? '' : 's'} to speech; ${result.skipped} left unchanged. Source: ${sourceNote}.\n${summarizeChanges(applied.changes)}`
+        : applied.message,
+      isError: !applied.applied,
+      meta: { changed: result.changed, skipped: result.skipped, source: activity.source },
+    };
+  },
+};
+
+const fixOverlapsSchema = z.object({
+  small_overlap_ms: z.number().int().min(0).max(2_000).default(250),
+});
+
+const fixOverlapsTool: AgentToolDefinition<z.infer<typeof fixOverlapsSchema>> = {
+  name: 'fix_overlaps',
+  description:
+    'Deterministically resolve overlapping dialogue cue boundaries. Overlaps up to small_overlap_ms trim the earlier cue; larger overlaps shift the later cue, always leaving a 10 ms gap. Layered signs, vector drawings and karaoke keep their timing and positions. This is the agent equivalent of the local Fix overlaps quick action.',
+  mode: 'all',
+  schema: fixOverlapsSchema,
+  async execute(input, ctx) {
+    const before = ctx.getDocument();
+    const result = resolveOverlaps(before, input.small_overlap_ms);
+    if (result.fixed === 0) {
+      return { content: 'No overlaps found. Every cue boundary is already clean.', meta: { fixed: 0 } };
+    }
+    const previous = new Map(before.events.map((event) => [event.id, event]));
+    const operations: SubtitleOperation[] = [];
+    for (const event of result.document.events) {
+      const old = previous.get(event.id);
+      if (!old) continue;
+      if (old.startMs === event.startMs && old.endMs === event.endMs) continue;
+      operations.push({
+        type: 'update',
+        id: event.id,
+        patch: { startMs: event.startMs, endMs: event.endMs, lastModifiedBy: 'agent' },
+      });
+    }
+    const applied = await ctx.applyEdits(
+      operations,
+      `Resolve ${result.fixed} overlap${result.fixed === 1 ? '' : 's'}`,
+    );
+    return {
+      content: applied.applied
+        ? `Resolved ${result.fixed} overlapping cue boundar${result.fixed === 1 ? 'y' : 'ies'}.\n${summarizeChanges(applied.changes)}`
+        : applied.message,
+      isError: !applied.applied,
+      meta: { fixed: result.fixed },
+    };
+  },
+};
+
+const cleanUnusedStylesTool: AgentToolDefinition<Record<string, never>> = {
+  name: 'clean_unused_styles',
+  description:
+    'Deterministically remove ASS styles not referenced by any subtitle line, except Default. This is the agent equivalent of the local Clean styles quick action. ASS mode only.',
+  mode: 'ass',
+  schema: z.object({}),
+  async execute(_input, ctx) {
+    const doc = ctx.getDocument();
+    const used = new Set(doc.events.map((event) => event.style));
+    const unused = Object.keys(doc.styles).filter(
+      (name) => name !== DEFAULT_STYLE_NAME && !used.has(name),
+    );
+    if (unused.length === 0) {
+      return { content: 'No unused styles. Every style is referenced by at least one line.' };
+    }
+    const applied = await ctx.applyEdits(
+      unused.map((name) => ({ type: 'deleteStyle' as const, name })),
+      `Remove ${unused.length} unused style${unused.length === 1 ? '' : 's'}`,
+    );
+    return {
+      content: applied.applied
+        ? `Removed ${unused.length} unused style${unused.length === 1 ? '' : 's'}: ${unused.join(', ')}.`
+        : applied.message,
+      isError: !applied.applied,
+      meta: { removed: unused.length },
+    };
+  },
+};
+
+const convertToAssTool: AgentToolDefinition<Record<string, never>> = {
+  name: 'convert_to_ass',
+  description:
+    'Upgrade the current SRT document to lossless ASS deterministically, matching PlayRes to the loaded video and adding the pre-conversion checkpoint. This is the agent equivalent of the local Convert to ASS action. After conversion, ASS-only tools become available on the next agent run.',
+  mode: 'srt',
+  schema: z.object({}),
+  async execute(_input, ctx) {
+    if (ctx.getDocument().format !== 'srt') {
+      return { content: 'The document is already in ASS format.', isError: true };
+    }
+    if (!ctx.convertSrtToAss) {
+      return { content: 'SRT-to-ASS conversion is unavailable in this host.', isError: true };
+    }
+    const result = await ctx.convertSrtToAss();
+    return {
+      content: `Converted the document to ASS (${result.lineCount} lines) with a pre-conversion checkpoint. Styles and typesetting tools become available on the next agent run.`,
+      meta: { lineCount: result.lineCount },
+    };
+  },
+};
+
 const glossaryLookupSchema = z.object({ terms: z.array(z.string().min(1)).min(1).max(30) });
 
 const glossaryLookupTool: AgentToolDefinition<z.infer<typeof glossaryLookupSchema>> = {
@@ -607,22 +860,44 @@ const inspectFrameSchema = z.object({
     })
     .optional(),
   sample_color_at: z.tuple([z.number().min(0), z.number().min(0)]).optional(),
+  max_edge_px: z
+    .number()
+    .int()
+    .min(256)
+    .max(8_192)
+    .optional()
+    .describe(
+      'Longest-edge cap in pixels. Defaults to 1280 to save tokens; request a larger value (up to the source resolution, max 8192) only when small text or fine detail needs it. Never upscales.',
+    ),
 });
 
 const inspectFrameTool: AgentToolDefinition<z.infer<typeof inspectFrameSchema>> = {
   name: 'inspect_frame',
   description:
-    'Return one high-resolution frame at an exact timestamp. Optional crop_norm is [x, y, width, height] in 0–1 source coordinates for partial-frame inspection (for example [0.5, 0, 0.5, 0.5] is the top-right quadrant); the returned image contains only that region. Enable show_coord_grid to overlay a 10% grid in source/PlayRes coordinates. sample_color_at samples the color of one source pixel [x, y] in the full frame.',
+    'Return one JPEG frame at an exact timestamp. The longest edge is capped at 1280 px by default to save vision tokens; pass max_edge_px (up to 8192, never above source resolution) when small text genuinely needs more detail. Optional crop_norm is [x, y, width, height] in 0–1 source coordinates for partial-frame inspection and preserves native detail inside small regions (for example [0.5, 0, 0.5, 0.5] is the top-right quadrant). Enable show_coord_grid to overlay a 10% grid in source/PlayRes coordinates. sample_color_at samples the color of one source pixel [x, y] in the full frame.',
   mode: 'all',
   schema: inspectFrameSchema,
   async execute(input, ctx) {
     const { engine, file } = requireMedia(ctx);
     const doc = ctx.getDocument();
     const cropNorm = input.crop_norm as [number, number, number, number] | undefined;
+    const maxEdgePx = input.max_edge_px ?? 1280;
+    const media = ctx.getMedia();
+    const cropWidth = media ? media.width * (cropNorm?.[2] ?? 1) : 0;
+    const cropHeight = media ? media.height * (cropNorm?.[3] ?? 1) : 0;
+    let width: number | undefined;
+    let height: number | undefined;
+    if (cropWidth > 0 && cropHeight > 0) {
+      const scale = Math.min(1, maxEdgePx / Math.max(cropWidth, cropHeight));
+      width = Math.max(1, Math.round(cropWidth * scale));
+      height = Math.max(1, Math.round(cropHeight * scale));
+    }
     const frames: FrameImage[] = await engine.extractFrames({
       file,
       timestampsMs: [input.timestamp_ms],
       cropNorm,
+      width,
+      height,
       showCoordinateGrid: input.show_coord_grid,
       playResX: doc.scriptInfo.playResX,
       playResY: doc.scriptInfo.playResY,
@@ -661,6 +936,9 @@ const inspectFrameTool: AgentToolDefinition<z.infer<typeof inspectFrameSchema>> 
         width: frame.width,
         height: frame.height,
         cropNorm: cropNorm ?? null,
+        maxEdgePx,
+        requestedWidth: width ?? null,
+        requestedHeight: height ?? null,
         ...(sampledColor ? { sampledColor } : {}),
       },
     };
@@ -1145,6 +1423,9 @@ export const AGENT_TOOLS: AgentToolDefinition<any>[] = [
   querySubtitlesTool,
   batchEditTool,
   shiftTimingTool,
+  getAudioActivityTool,
+  snapTimingToSpeechTool,
+  fixOverlapsTool,
   glossaryLookupTool,
   glossaryUpsertTool,
   searchSourceTool,
@@ -1156,11 +1437,14 @@ export const AGENT_TOOLS: AgentToolDefinition<any>[] = [
   loadEmbeddedSubtitleTool,
   openVideoExportTool,
   createCheckpointTool,
+  cleanUnusedStylesTool,
+  convertToAssTool,
 ];
 
 export function getToolsForMode(mode: SubtitleMode, hasSources: boolean): AgentToolDefinition<any>[] {
   return AGENT_TOOLS.filter((tool) => {
     if (tool.mode === 'ass' && mode !== 'ass') return false;
+    if (tool.mode === 'srt' && mode !== 'srt') return false;
     if (tool.name === 'search_source_material' && !hasSources) return false;
     return true;
   });

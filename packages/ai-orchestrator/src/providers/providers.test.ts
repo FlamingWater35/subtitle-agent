@@ -157,8 +157,11 @@ describe('Anthropic adapter', () => {
     expect(http.requests[0]?.url).toBe('https://api.anthropic.test/v1/messages');
     expect(http.requests[0]?.init.headers?.['x-api-key']).toBe('key');
     const body = JSON.parse(String(http.requests[0]?.init.body));
-    expect(body.system).toBe('System rules');
+    expect(body.system).toEqual([
+      { type: 'text', text: 'System rules', cache_control: { type: 'ephemeral' } },
+    ]);
     expect(body.tools[0].input_schema).toBeDefined();
+    expect(body.tools[0].cache_control).toEqual({ type: 'ephemeral' });
     expect(response.toolCalls[0]).toMatchObject({ id: 'tu_1', name: 'query_subtitles', arguments: { limit: 2 } });
     expect(response.usage.totalTokens).toBe(28);
   });

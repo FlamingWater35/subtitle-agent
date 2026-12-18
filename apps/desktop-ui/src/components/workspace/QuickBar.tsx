@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   ArrowLeftRight,
   CheckCheck,
   Eraser,
@@ -18,6 +19,7 @@ export function QuickBar() {
   const selectedIds = useProjectStore((state) => state.selectedIds);
   const shiftSelected = useProjectStore((state) => state.shiftSelected);
   const fixOverlaps = useProjectStore((state) => state.fixOverlaps);
+  const snapToSpeech = useProjectStore((state) => state.snapToSpeech);
   const clearUnusedStyles = useProjectStore((state) => state.clearUnusedStyles);
   const convertToAss = useProjectStore((state) => state.convertToAss);
   const addLine = useProjectStore((state) => state.addLine);
@@ -25,6 +27,8 @@ export function QuickBar() {
   const createCheckpoint = useProjectStore((state) => state.createCheckpoint);
   const sources = useProjectStore((state) => state.sources);
   const touched = useProjectStore((state) => state.touched);
+  const media = useProjectStore((state) => state.media);
+  const isDemo = useProjectStore((state) => state.isDemo);
   const setInspectorTab = useUiStore((state) => state.setInspectorTab);
   const openDialog = useUiStore((state) => state.openDialog);
   const setDockTab = useUiStore((state) => state.setDockTab);
@@ -56,8 +60,22 @@ export function QuickBar() {
         >
           +100 ms
         </button>
-        <button type="button" className="btn" onClick={fixOverlaps}>
+        <button
+          type="button"
+          className="btn"
+          onClick={fixOverlaps}
+          title="Resolve overlapping dialogue cues. Layered signs and drawings keep their timing."
+        >
           <CheckCheck /> Fix overlaps
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!media || isDemo}
+          onClick={() => void snapToSpeech()}
+          title="Align selected cues (or all cues) to detected speech edges. Local, no AI tokens."
+        >
+          <AudioLines /> Snap to speech
         </button>
       </div>
       <div className="quickbar__divider" />

@@ -124,3 +124,30 @@ export function estimateContextBudget(
   const overhead = estimateTokens(systemPrompt) + Math.ceil(toolsJson.length / 4) + 2_000;
   return Math.max(8_000, maxContextTokens - overhead - 4_000);
 }
+
+/**
+ * Removes images from completed earlier turns before a new user request starts.
+ * Text summaries stay, and the current run can still request fresh frames. This
+ * avoids re-paying vision tokens for screenshots the agent has already described.
+ */
+export function pruneHistoryImages(messages: readonly ChatMessage[]): {
+  messages: ChatMessage[];
+  removedImages: number;
+} {
+  let removedImages = 0;
+  const next = messages.map((message) => {
+    if (!message.content.some((part) => part.type === 'image')) return message;
+    return {
+      ...message,
+      content: message.content.map((part) => {
+        if (part.type !== 'image') return part;
+        removedImages += 1;
+        return {
+          type: 'text' as const,
+          text: '[earlier image removed from history; re-inspect if needed]',
+        };
+      }),
+    };
+  });
+  return { messages: next, removedImages };
+}

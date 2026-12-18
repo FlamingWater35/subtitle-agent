@@ -21,7 +21,9 @@ const ASS_ONLY_TOOLS = [
   'list_fonts',
   'apply_ass_typesetting',
   'draw_ass_shape',
+  'clean_unused_styles',
 ] as const;
+const SRT_ONLY_TOOLS = ['convert_to_ass'] as const;
 const ALL_TOOLS = [
   'get_project_overview',
   'inspect_video_range',
@@ -29,6 +31,9 @@ const ALL_TOOLS = [
   'query_subtitles',
   'batch_edit_subtitles',
   'shift_timing',
+  'get_audio_activity',
+  'snap_timing_to_speech',
+  'fix_overlaps',
   'glossary_lookup',
   'glossary_upsert',
   'search_source_material',
@@ -52,7 +57,7 @@ export function getModeCapabilities(mode: SubtitleMode): ModeCapabilities {
       canImportAssStyle: true,
       gridColumns: ['#', 'Layer', 'Start', 'End', 'Style', 'Actor', 'Text'],
       availableTools: [...ALL_TOOLS, ...ASS_ONLY_TOOLS],
-      disabledTools: [],
+      disabledTools: [...SRT_ONLY_TOOLS],
       upgradeHint: '',
     };
   }
@@ -67,7 +72,7 @@ export function getModeCapabilities(mode: SubtitleMode): ModeCapabilities {
     canTypesetSigns: false,
     canImportAssStyle: false,
     gridColumns: ['#', 'Start', 'End', 'Text'],
-    availableTools: [...ALL_TOOLS],
+    availableTools: [...ALL_TOOLS, ...SRT_ONLY_TOOLS],
     disabledTools: [...ASS_ONLY_TOOLS],
     upgradeHint:
       'Convert to ASS to unlock styles, positioning, layers, sign typesetting, and animation.',

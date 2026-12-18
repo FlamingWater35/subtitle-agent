@@ -10,7 +10,7 @@ import {
   type AgentToolContext,
 } from './tools.js';
 import { runAgent, type AgentToolEvent } from './loop.js';
-import { compactMessages } from './compactor.js';
+import { compactMessages, pruneHistoryImages } from './compactor.js';
 import { planFrameTimestamps } from './frame-planner.js';
 import { createProviderConfig } from '../providers/registry.js';
 import { estimateMessageTokens, type ChatMessage } from '../providers/types.js';
@@ -100,6 +100,10 @@ function createContext(allowDestructive = false, mode: 'ass' | 'srt' = 'ass') {
       needsProxyRemux: false,
       embeddedFontNames: [],
       sceneBoundariesMs: [0, 10_000, 20_000],
+      speechSegments: [
+        { startMs: 1000, endMs: 2000 },
+        { startMs: 3000, endMs: 4000 },
+      ],
     }),
     getMediaFile: () => ({
       ref: 'video',
@@ -176,7 +180,8 @@ function createContext(allowDestructive = false, mode: 'ass' | 'srt' = 'ass') {
         generatedAtMs: 0,
       }),
       analyzeScenes: async () => ({ sceneBoundariesMs: [0, 10_000], speechSegments: [] }),
-      extractWaveform: async () => [0.1, 0.5],
+      extractWaveform: async () =>
+        Array.from({ length: 120 }, (_, index) => (index % 12 < 5 ? 0.8 : 0.05)),
       burnInFrame: async () => null,
       sampleColor: async (_file, timestampMs) => ({
         timestampMs,
@@ -514,6 +519,138 @@ describe('agent tools', () => {
     );
     expect(result.images?.[0]?.mimeType).toBe('image/jpeg');
     expect(result.content).toContain('Contact sheet');
+  });
+
+  it('caps inspected frames and accepts a larger requested resolution', async () => {
+    const { context } = createContext();
+    const calls: unknown[] = [];
+    context.mediaEngine = {
+      ...context.mediaEngine!,
+      extractFrames: async (request) => {
+        calls.push(request);
+        return [
+          {
+            timestampMs: request.timestampsMs[0]!,
+            dataUrl: 'data:image/jpeg;base64,AAAA',
+            width: request.width ?? 1920,
+            height: request.height ?? 1080,
+            label: '#1',
+          },
+        ];
+      },
+    };
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'inspect_frame')!;
+    await tool.execute({ timestamp_ms: 1000, render_subtitles: false, show_coord_grid: false }, context);
+    expect(calls[0]).toMatchObject({ width: 1280, height: 720 });
+    await tool.execute(
+      { timestamp_ms: 1000, render_subtitles: false, show_coord_grid: false, max_edge_px: 4096 },
+      context,
+    );
+    expect(calls[1]).toMatchObject({ width: 1920, height: 1080 });
+    const crop = await tool.execute(
+      {
+        timestamp_ms: 1000,
+        render_subtitles: false,
+        show_coord_grid: false,
+        crop_norm: [0.25, 0.25, 0.5, 0.5],
+      },
+      context,
+    );
+    expect(calls[2]).toMatchObject({ width: 960, height: 540 });
+    expect(crop.content).toContain('960×540');
+  });
+
+  it('reads compact audio activity and speech segments', async () => {
+    const { context } = createContext();
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'get_audio_activity')!;
+    const result = await tool.execute(
+      { start_ms: 0, end_ms: 5000, resolution_ms: 100, max_bins: 50 },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('silence analysis');
+    expect(result.content).toContain('Speech/audio segments (2');
+    expect(result.content).toContain('Peaks 0.00–1.00');
+  });
+
+  it('snaps timings to speech and reports unchanged cues', async () => {
+    const { context, edits } = createContext();
+    const doc = context.getDocument();
+    const cue = doc.events[1]!;
+    const media = context.getMedia()!;
+    context.getMedia = () => ({
+      ...media,
+      speechSegments: [{ startMs: 4700, endMs: 7200 }],
+    });
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'snap_timing_to_speech')!;
+    const result = await tool.execute({ target: { ids: [cue.id] } }, context);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('Snapped 1 cue');
+    expect(edits).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: cue.id, patch: expect.objectContaining({ startMs: 4700, endMs: 7200 }) })],
+      expect.stringContaining('Snap 1 cue'),
+    );
+  });
+
+  it('fixes overlaps and cleans unused styles deterministically', async () => {
+    const { context, edits } = createContext();
+    const tools = AGENT_TOOLS;
+    const doc = structuredClone(context.getDocument());
+    doc.events[1] = { ...doc.events[1]!, endMs: 7500 };
+    context.getDocument = () => doc;
+    const overlaps = await tools.find((tool) => tool.name === 'fix_overlaps')!.execute(
+      { small_overlap_ms: 250 },
+      context,
+    );
+    expect(overlaps.isError).toBeFalsy();
+    expect(overlaps.content).toContain('Resolved 1');
+    expect(edits).toHaveBeenCalled();
+
+    const styleDoc = structuredClone(context.getDocument());
+    styleDoc.styles = {
+      ...styleDoc.styles,
+      Unused: { ...styleDoc.styles.Default!, name: 'Unused' },
+    };
+    context.getDocument = () => styleDoc;
+    const clean = await tools.find((tool) => tool.name === 'clean_unused_styles')!.execute({}, context);
+    expect(clean.isError).toBeFalsy();
+    expect(clean.content).toContain('Removed 1 unused style: Unused');
+  });
+
+  it('exposes convert_to_ass only in SRT mode', async () => {
+    const { context } = createContext(false, 'srt');
+    context.convertSrtToAss = vi.fn(async () => ({ lineCount: 12 }));
+    expect(getToolsForMode('srt', false).map((tool) => tool.name)).toContain('convert_to_ass');
+    expect(getToolsForMode('ass', false).map((tool) => tool.name)).not.toContain('convert_to_ass');
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'convert_to_ass')!;
+    const result = await tool.execute({}, context);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('Converted the document to ASS (12 lines)');
+    expect(context.convertSrtToAss).toHaveBeenCalled();
+  });
+
+  it('prunes images from earlier turns while keeping text history', () => {
+    const messages = [
+      {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'keep' }],
+      },
+      {
+        role: 'tool' as const,
+        content: [
+          { type: 'text' as const, text: 'frame description' },
+          { type: 'image' as const, dataUrl: 'data:image/jpeg;base64,AAAA', mimeType: 'image/jpeg' },
+        ],
+        toolCallId: 'c1',
+        toolName: 'inspect_frame',
+      },
+    ];
+    const pruned = pruneHistoryImages(messages);
+    expect(pruned.removedImages).toBe(1);
+    expect(pruned.messages[0]).toBe(messages[0]);
+    expect(pruned.messages[1]!.content[0]).toEqual({ type: 'text', text: 'frame description' });
+    expect(pruned.messages[1]!.content[1]).toMatchObject({ type: 'text' });
+    expect(messages[1]!.content[1]).toMatchObject({ type: 'image' });
   });
 
   it('validates arguments before execution through the loop', async () => {

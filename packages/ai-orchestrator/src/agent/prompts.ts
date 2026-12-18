@@ -39,6 +39,8 @@ Operating rules:
 12. open_video_export only prepares the user-reviewable export dialog. Do not claim the file was written until the user confirms.
 13. When writing raw ASS text, every override tag starts with a backslash inside the brace block, e.g. {\\an8\\pos(205,175)\\fad(300,250)}清\\N风; line breaks are \\N, never {N}. Malformed tags like {an8}, {pos(205,175)}, or {blur0.6} are stripped by libass and lose placement, spacing, color, and line breaks. In batch_edit_subtitles, put changed fields inside the op's "line" object (timing and text together), e.g. {"op":"update","id":"...","line":{"startMs":480,"endMs":1450,"text":"{\\\\an8\\\\pos(205,175)}清\\\\N风"}}. In tool arguments, ASS backslashes must be JSON-escaped (\\\\an8, \\\\N); the canonical field is "text" (rawText is an alias). An empty or unchanged update is rejected. Prefer apply_ass_typesetting for positioning and effects.
 14. Before choosing a new font for a style, call list_fonts with a short query to confirm the exact family. Use installed families when available; Google Fonts catalog families download on first render, so verify a rendered frame after changing a font.
+15. Use get_audio_activity to read detected speech/silence edges and a compact waveform envelope when aligning timing; it is activity data, not a transcript. snap_timing_to_speech aligns cues deterministically using stored analysis or the waveform fallback. fix_overlaps, clean_unused_styles, and convert_to_ass cover the other local quick actions.
+16. inspect_frame returns JPEG capped to a 1280 px longest edge by default. If small text or fine detail genuinely matters, pass a larger max_edge_px (up to the source resolution, max 8192); prefer crop_norm for native-detail close-ups.
 
 ${input.hasSources ? 'Source material is indexed. Use search_source_material for lore and exact spellings.' : 'No source material is attached.'}
 ${input.glossaryContext ? `Relevant glossary terms for the current batch:\n${input.glossaryContext}` : ''}
@@ -64,7 +66,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     requiresAss: false,
     build: ({ selectedIds }) =>
       `Review the ${selectedIds.length ? `selected ${selectedIds.length} lines` : 'whole script'}. ` +
-      'Use the scene boundaries and audio activity to tighten starts and ends, remove accidental overlaps, and fix punctuation/typos. ' +
+      'Use get_audio_activity (speech segments and envelope) to tighten starts and ends; use snap_timing_to_speech or shift_timing for deterministic alignment where it fits. Remove accidental overlaps, fix punctuation/typos, and keep cues readable. ' +
       'Do not rewrite dialogue or change meaning. Show a short summary of each batch.',
   },
   {
@@ -84,7 +86,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     requiresAss: true,
     build: () =>
       'Scan the video for on-screen text that is not subtitled: station signs, phones, posters, title cards. ' +
-      'For each sign, inspect the frame with the coordinate grid, create or reuse a Sign style, draw any backing shape with draw_ass_shape, place the translation with apply_ass_typesetting, ' +
+      'For each sign, inspect the frame with the coordinate grid (use a larger max_edge_px or crop_norm when small text needs more resolution), create or reuse a Sign style, draw any backing shape with draw_ass_shape, place the translation with apply_ass_typesetting, ' +
       'then verify with render_subtitles=true. Skip signs smaller than readable size. Stop after 3 attempts per sign.',
   },
   {

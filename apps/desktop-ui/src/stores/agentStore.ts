@@ -7,6 +7,7 @@ import {
   getToolsForMode,
   messageText,
   preflightProvider,
+  pruneHistoryImages,
   runAgent,
   textMessage,
   type AgentRunStatus,
@@ -42,6 +43,9 @@ const TOOL_LABELS: Record<string, string> = {
   query_subtitles: 'Queried subtitles',
   batch_edit_subtitles: 'Edited subtitles',
   shift_timing: 'Shifted timing',
+  get_audio_activity: 'Read audio activity',
+  snap_timing_to_speech: 'Snapped timing to speech',
+  fix_overlaps: 'Fixed overlaps',
   glossary_lookup: 'Looked up glossary',
   glossary_upsert: 'Updated glossary',
   search_source_material: 'Searched source material',
@@ -53,6 +57,8 @@ const TOOL_LABELS: Record<string, string> = {
   load_embedded_subtitle: 'Loaded embedded subtitle',
   open_video_export: 'Prepared video export',
   create_checkpoint: 'Created checkpoint',
+  clean_unused_styles: 'Cleaned unused styles',
+  convert_to_ass: 'Converted to ASS',
 };
 
 function toolLabel(name: string): string {
@@ -175,6 +181,10 @@ function createToolContext(platform: PlatformPorts, allowDestructive: boolean): 
       if (!result) throw new Error('The embedded subtitle track could not be loaded.');
       return result;
     },
+    convertSrtToAss: async () => {
+      useProjectStore.getState().convertToAss();
+      return { lineCount: useProjectStore.getState().document.events.length };
+    },
     openVideoExport: async (preset) => {
       useUiStore.getState().openVideoExport(preset);
     },
@@ -282,7 +292,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // single-frame hitch from starting a long run.
     await nextPaint();
 
-    const prior = get().providerMessages;
+    // Earlier turns keep their text summaries, but old screenshots should not
+    // be re-sent on every new request. The agent can always inspect again.
+    const prior = pruneHistoryImages(get().providerMessages).messages;
     const messages = [...prior, textMessage('user', text)];
 
     try {

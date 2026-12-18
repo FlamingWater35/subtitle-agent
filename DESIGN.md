@@ -104,14 +104,18 @@ into one undo entry, and returns before/after pairs for the diff UI. No direct J
 mutation from components.
 
 **Agent tools are narrow and typed.** The model can query pages of subtitles, inspect
-frames/contact sheets, edit batches, shift timing, manage glossary entries and ASS
-styles. Each tool returns compact JSON or an image content block. Tools that require ASS
-are absent from the schema in SRT mode—not just rejected at runtime.
+frames/contact sheets, read audio activity, snap or shift timing, resolve overlaps,
+edit batches, manage glossary entries and ASS styles, and convert SRT to ASS. Each tool
+returns compact JSON or an image content block. Tools that require ASS are absent from
+the schema in SRT mode—not just rejected at runtime—and the SRT-only conversion tool
+disappears after the upgrade.
 
 **Token economics are a product feature.** Stage 0 (scene/VAD indexing) is local, contact
 sheets deduplicate nine frames into one image, queries paginate at 50 lines, glossary
-injection is batch-scoped, and long runs compact old tool payloads. The UI shows token
-and cost telemetry per run.
+injection is batch-scoped, frame images are JPEG-capped at a 1280 px long edge by
+default, earlier-turn images are pruned before each new request, and long runs compact
+old tool payloads. Anthropic requests cache the system prompt and tool schema. The UI
+shows token and cost telemetry per run.
 
 **Updates are a port, not a UI special case.** `UpdaterPort` has one desktop adapter
 and one browser adapter. The browser always reports "not self-updatable" and links to
@@ -179,12 +183,26 @@ Retries: 429/5xx/network with exponential backoff and jitter, max 4, abort-aware
 ### 4.2 Tool set
 
 All modes: `get_project_overview`, `inspect_video_range`, `inspect_frame`,
-`query_subtitles`, `batch_edit_subtitles`, `shift_timing`, `glossary_lookup`,
-`glossary_upsert`, `search_source_material` (only when sources exist),
+`query_subtitles`, `batch_edit_subtitles`, `shift_timing`, `get_audio_activity`,
+`snap_timing_to_speech`, `fix_overlaps`, `glossary_lookup`, `glossary_upsert`,
+`search_source_material` (only when sources exist),
 `inspect_media_streams`, `load_embedded_subtitle`, `open_video_export`,
 `create_checkpoint`.
 
-ASS only: `manage_ass_styles`, `apply_ass_typesetting`, `draw_ass_shape`.
+ASS only: `manage_ass_styles`, `apply_ass_typesetting`, `draw_ass_shape`,
+`clean_unused_styles`.
+
+SRT only: `convert_to_ass` (creates the pre-conversion checkpoint and unlocks ASS tools
+for the next run).
+
+Audio activity is deliberately token-light: `get_audio_activity` returns silence-analysis
+text when available, or derived speech edges from a 20 samples/second waveform fallback,
+plus a range-limited normalized peak envelope (at most 400 bins, widened as needed).
+`snap_timing_to_speech` and the local Snap to speech quick action share
+`snapEventsToSpeech`, which only moves a boundary when a speech edge is within 400 ms
+and never makes a cue shorter than 350 ms. The same deterministic operations are
+available to users and to the agent: shift timing, snap to speech, fix overlaps, clean
+unused styles, convert to ASS, add/change/delete lines, and create checkpoints.
 
 Font selection is constrained to real files: the picker lists installed system families
 and the generated Google Fonts catalog, downloads full TTFs on demand, registers them as
@@ -206,7 +224,10 @@ for user approval.
 `inspect_frame` accepts an optional normalized `crop_norm` (`[x, y, width, height]`, each
 within 0–1 and contained in the frame) for partial-frame close-ups; the returned frame is
 the composited source region, rendered with subtitles/grid before cropping. Desktop and
-web adapters clamp to source pixel bounds. `batch_edit_subtitles` update fields live in a
+web adapters clamp to source pixel bounds. Its longest edge defaults to 1280 px and is
+encoded as JPEG; the agent can pass `max_edge_px` (256–8192, never above the source or
+crop's native size) when small text or fine detail genuinely needs more resolution.
+`batch_edit_subtitles` update fields live in a
 strict per-op `line` object (`text`, with `rawText` accepted as an alias, plus timing and
 style fields); flattened top-level aliases are merged for compatibility. Empty or
 unchanged updates return an error to the model instead of reporting a successful no-op.
@@ -319,8 +340,10 @@ saved desktop path directly; the browser asks for the file only after an explici
 - Agent dock streams steps as compact cards: thinking line, tool name + args summary,
   thumbnails, result summary, and before/after diffs. Stop leaves partial edits with
   "Keep" or "Roll back".
-- Quick actions are deterministic and never call a model: shift ±100 ms, resolve
-  overlaps, clear unused styles, convert, export.
+- Quick actions are deterministic and never call a model: shift ±100 ms, snap to speech,
+  resolve dialogue overlaps, clear unused styles, convert, export. Overlap resolution
+  leaves layered signs, drawings and karaoke untouched. The timing, overlap, cleanup and
+  conversion actions are also typed agent tools.
 
 **Glossary.** Table with lock toggles, category filters, inline editing, and "used in
 current range" highlighting. Locked rows reject agent writes and explain why.

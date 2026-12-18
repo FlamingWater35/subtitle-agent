@@ -6,6 +6,27 @@ when a version section is missing.
 
 ## [Unreleased]
 
+### Added
+
+- `get_audio_activity`: speech segments, silence gaps and a compact normalized waveform
+  envelope from local silence analysis or a waveform fallback.
+- `snap_timing_to_speech`, `fix_overlaps`, `clean_unused_styles` and `convert_to_ass`
+  agent tools, plus a local **Snap to speech** quick action. Every deterministic timing,
+  cleanup, conversion, line-editing and checkpoint action is available to both users and
+  the agent.
+- Optional `max_edge_px` on `inspect_frame`, so the agent can request native-resolution
+  detail when a sign or fine text needs it. Frames are JPEG-encoded and capped at 1280 px
+  by default.
+
+### Changed
+
+- Audio-activity timing aligns only to speech edges within 400 ms and never creates a cue
+  shorter than 350 ms. Stored speech segments are persisted with the media draft.
+- Earlier-turn images are removed before each new agent request, and Anthropic requests
+  cache the system prompt and tool schema for lower token cost.
+- Fix overlaps adjusts dialogue cues only; layered signs, vector drawings and karaoke keep
+  their timing and composition.
+
 ## [1.3.0] - 2026-12-17
 
 ### Added

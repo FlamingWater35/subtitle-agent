@@ -229,10 +229,12 @@ export function resolveOverlaps(input: SubtitleDocument, smallOverlapMs = 250): 
   const ordered = [...doc.events].sort(
     (a, b) => a.startMs - b.startMs || a.endMs - b.endMs || a.index - b.index,
   );
-  for (let i = 1; i < ordered.length; i += 1) {
-    const previous = ordered[i - 1]!;
-    const current = ordered[i]!;
-    if (previous.isComment || current.isComment) continue;
+  // Positioned signs, vector drawings and karaoke are layered on purpose; only
+  // dialogue cues are candidates for sequential overlap resolution.
+  const dialogue = ordered.filter((event) => !event.isComment && event.category === 'dialogue');
+  for (let i = 1; i < dialogue.length; i += 1) {
+    const previous = dialogue[i - 1]!;
+    const current = dialogue[i]!;
     if (current.startMs >= previous.endMs) continue;
     const overlap = previous.endMs - current.startMs;
     fixed += 1;

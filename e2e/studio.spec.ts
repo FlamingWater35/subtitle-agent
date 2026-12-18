@@ -36,6 +36,7 @@ test.describe('launcher and demo workspace', () => {
     await expect(page.locator('canvas.stage__jassub')).toHaveCount(1);
     await expect(page.getByText('PLATFORM 3', { exact: false }).first()).toBeVisible();
     await expect(page.getByText('Demo project', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Snap to speech/i })).toBeDisabled();
   });
 
   test('edits a line, undoes it, and redoes it', async ({ page }) => {
@@ -372,6 +373,7 @@ test.describe('launcher and demo workspace', () => {
     }, TINY_WEBM_BASE64);
     await page.locator('.dropzone').dispatchEvent('drop', { dataTransfer: transfer });
     await expect(page.locator('.workspace')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Snap to speech/i })).toBeEnabled();
     await page.getByRole('button', { name: /^add line$/i }).click();
     const editor = page.getByPlaceholder(/Dialogue, or/).first();
     await editor.fill('{\\an8\\pos(160,15)\\fs40}HELLO');

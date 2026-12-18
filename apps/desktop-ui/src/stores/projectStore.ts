@@ -14,6 +14,7 @@ import {
   parseSrt,
   resolveOverlaps,
   sanitizeDocument,
+  snapEventsToSpeech,
   toggleGlossaryLock as toggleGlossaryLockIn,
   upsertGlossaryEntries,
   type Checkpoint,
@@ -30,7 +31,12 @@ import type {
   RagSourceInfo,
   RecentProject,
 } from '@subtitle-agent/platform-ports';
-import { chunkExtractedDocument, summarizeChunks, type EditsResult } from '@subtitle-agent/ai-orchestrator';
+import {
+  chunkExtractedDocument,
+  speechSegmentsFromPeaks,
+  summarizeChunks,
+  type EditsResult,
+} from '@subtitle-agent/ai-orchestrator';
 import { createDemoProject, DEMO_DURATION_MS, DEMO_RECENT, demoWaveform } from '../lib/demo.js';
 import { useUiStore } from './uiStore.js';
 import { usePlaybackStore } from './playbackStore.js';
@@ -121,6 +127,7 @@ interface ProjectState {
   deleteSelected(): void;
   shiftSelected(deltaMs: number): void;
   fixOverlaps(): void;
+  snapToSpeech(): Promise<void>;
   convertToAss(): void;
   clearUnusedStyles(): void;
   updateStyle(name: string, patch: Partial<SubtitleDocument['styles'][string]>): void;
@@ -279,9 +286,17 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       .then((analysis) => {
         const state = get();
         if (!state.media || state.media.sourceUri !== sourceUri) return;
-        if (analysis.sceneBoundariesMs.length === 0) return;
+        const scenes = analysis.sceneBoundariesMs;
+        const speech = analysis.speechSegments;
+        if (scenes.length === 0 && speech.length === 0) return;
         set({
-          media: { ...state.media, sceneBoundariesMs: analysis.sceneBoundariesMs },
+          media: {
+            ...state.media,
+            ...(scenes.length > 0 ? { sceneBoundariesMs: scenes } : {}),
+            ...(speech.length > 0
+              ? { speechSegments: speech, speechSource: 'analysis' as const }
+              : {}),
+          },
         });
         scheduleDraft(get);
       })
@@ -1063,6 +1078,78 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       }
       commit(operations, 'Resolve overlaps');
       toast('Overlaps resolved', `${result.fixed} cue boundary${result.fixed === 1 ? '' : 's'} adjusted.`, 'success');
+    },
+
+    async snapToSpeech() {
+      const state = get();
+      const { platform, media, mediaFile, isDemo } = state;
+      if (!platform || !media || !mediaFile || isDemo) {
+        toast('Open a video first', 'Speech snapping needs a loaded video with audio.', 'warning');
+        return;
+      }
+      try {
+        let segments = media.speechSegments ?? [];
+        if (segments.length === 0) {
+          set({ busy: true, busyLabel: 'Analyzing speech activity…' });
+          try {
+            const peaks = await platform.media.extractWaveform(mediaFile, 20);
+            segments = speechSegmentsFromPeaks(peaks, 20);
+            if (segments.length > 0) {
+              const current = get();
+              if (current.media?.sourceUri === media.sourceUri) {
+                set({
+                  media: {
+                    ...current.media,
+                    speechSegments: segments,
+                    speechSource: 'waveform',
+                  },
+                });
+                scheduleDraft(get);
+              }
+            }
+          } finally {
+            set({ busy: false, busyLabel: null });
+          }
+        }
+        if (segments.length === 0) {
+          toast(
+            'No speech detected',
+            'The audio looks silent, or this host could not decode it.',
+            'warning',
+          );
+          return;
+        }
+        const doc = get().document;
+        const selected = new Set(get().selectedIds);
+        const targets =
+          selected.size > 0 ? doc.events.filter((event) => selected.has(event.id)) : doc.events;
+        const result = snapEventsToSpeech(targets, segments, {
+          lastModifiedBy: 'user',
+          maxShiftMs: 400,
+          minDurationMs: 350,
+        });
+        if (result.operations.length === 0) {
+          toast(
+            'Timing already matches speech',
+            `${result.skipped} cue${result.skipped === 1 ? '' : 's'} left unchanged.`,
+            'success',
+          );
+          return;
+        }
+        commit(result.operations, 'Snap timing to speech');
+        toast(
+          'Snapped to speech',
+          `${result.changed} cue${result.changed === 1 ? '' : 's'} aligned; ${result.skipped} left unchanged.`,
+          'success',
+        );
+      } catch (error) {
+        set({ busy: false, busyLabel: null });
+        toast(
+          'Audio analysis failed',
+          error instanceof Error ? error.message : String(error),
+          'error',
+        );
+      }
     },
 
     convertToAss() {

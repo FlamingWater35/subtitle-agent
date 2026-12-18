@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileRef, PlatformPorts, RecentProject } from '@subtitle-agent/platform-ports';
+import { createEmptyDocument, createEvent, type MediaMetadata } from '@subtitle-agent/core-domain';
 import { useProjectStore } from './projectStore.js';
 
 const video: FileRef = {
@@ -236,5 +237,54 @@ describe('draft media re-linking', () => {
     expect(useProjectStore.getState().mediaFile).toBeNull();
     expect(useProjectStore.getState().playbackUrl).toBe('');
     localStorage.removeItem('subtitle-agent:draft:v1');
+  });
+});
+
+describe('speech snapping', () => {
+  it('derives speech from the waveform and aligns the selected cue', async () => {
+    const document = createEmptyDocument('ass');
+    const cue = createEvent({ startMs: 900, endMs: 1800, rawText: 'Line one' });
+    document.events = [cue];
+    const media: MediaMetadata = {
+      sourceUri: 'C:\\media\\episode-01.mkv',
+      playbackUrl: '',
+      fileName: 'episode-01.mkv',
+      container: 'matroska',
+      videoCodec: 'h264',
+      audioCodec: 'aac',
+      width: 1920,
+      height: 1080,
+      fps: 24,
+      durationMs: 5000,
+      needsProxyRemux: false,
+      embeddedFontNames: [],
+      sceneBoundariesMs: [],
+    };
+    const peaks = Array.from({ length: 100 }, (_, index) =>
+      index >= 20 && index < 40 ? 0.8 : 0.02,
+    );
+    const extractWaveform = vi.fn().mockResolvedValue(peaks);
+    useProjectStore.setState({
+      platform: { media: { extractWaveform } } as unknown as PlatformPorts,
+      mediaFile: video,
+      media,
+      isDemo: false,
+      loaded: true,
+      document,
+      selectedIds: [cue.id],
+      activeId: cue.id,
+    });
+
+    await useProjectStore.getState().snapToSpeech();
+
+    expect(extractWaveform).toHaveBeenCalledWith(video, 20);
+    expect(useProjectStore.getState().document.events[0]).toMatchObject({
+      startMs: 1000,
+      endMs: 2000,
+    });
+    expect(useProjectStore.getState().media?.speechSegments).toEqual([
+      { startMs: 1000, endMs: 2000 },
+    ]);
+    expect(useProjectStore.getState().media?.speechSource).toBe('waveform');
   });
 });
