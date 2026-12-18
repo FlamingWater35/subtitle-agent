@@ -337,7 +337,13 @@ pub async fn media_extract_subtitle(
 fn extract_fonts_blocking(source: &Path, work: &Path) -> anyhow::Result<Vec<EmbeddedFontPayload>> {
     let streams = inspect_path(source)?;
     std::fs::create_dir_all(work)?;
-    let mut fonts = Vec::new();
+    let mut pending: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-y".to_string(),
+    ];
     for (attachment_ordinal, stream) in streams
         .streams
         .iter()
@@ -356,23 +362,35 @@ fn extract_fonts_blocking(source: &Path, work: &Path) -> anyhow::Result<Vec<Embe
             uuid::Uuid::new_v4(),
             safe_font_name(&name)
         ));
-        let args = vec![
-            "-hide_banner".to_string(),
-            "-loglevel".to_string(),
-            "error".to_string(),
-            "-y".to_string(),
-            "-dump_attachment:t:".to_string() + &next_ordinal.to_string(),
-            output_path.to_string_lossy().to_string(),
-            "-i".to_string(),
-            source.to_string_lossy().to_string(),
-            "-f".to_string(),
-            "null".to_string(),
-            "-".to_string(),
-        ];
-        if let Err(error) = run_ffmpeg(&args, "Font attachment extraction") {
-            let _ = std::fs::remove_file(&output_path);
-            return Err(anyhow::anyhow!("Could not extract “{name}”: {error}"));
+        args.push("-dump_attachment:t:".to_string() + &next_ordinal.to_string());
+        args.push(output_path.to_string_lossy().to_string());
+        pending.push((name, output_path));
+    }
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Attachments are demuxed from the container. Mapping only attachment
+    // streams with -c copy avoids decoding the whole video once per font,
+    // which took minutes on a 4K MKV with four embedded fonts.
+    args.extend([
+        "-i".to_string(),
+        source.to_string_lossy().to_string(),
+        "-map".to_string(),
+        "0:t".to_string(),
+        "-c".to_string(),
+        "copy".to_string(),
+        "-f".to_string(),
+        "null".to_string(),
+        "-".to_string(),
+    ]);
+    if let Err(error) = run_ffmpeg(&args, "Font attachment extraction") {
+        for (_, output_path) in &pending {
+            let _ = std::fs::remove_file(output_path);
         }
+        return Err(anyhow::anyhow!("Could not extract embedded fonts: {error}"));
+    }
+    let mut fonts = Vec::with_capacity(pending.len());
+    for (name, output_path) in pending {
         let bytes = std::fs::read(&output_path)?;
         let _ = std::fs::remove_file(&output_path);
         fonts.push(EmbeddedFontPayload { name, bytes });

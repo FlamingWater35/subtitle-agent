@@ -54,6 +54,17 @@ when a version section is missing.
   playhead tick. Only the time readout, scrubber and waveform playhead subscribe to
   high-frequency time updates; JASSUB skips duplicate video frames and replaces its
   libass track in place when subtitles change, keeping the warm worker and loaded fonts.
+- Video opening now probes the WebView's actual decode capabilities. HEVC 10-bit is
+  copied losslessly into a seekable MP4 with `-c:v copy` and `-tag:v hvc1` when the
+  WebView can decode it, instead of being transcoded for 25 minutes; unsupported codecs
+  use a faster 1920-wide H.264 ultrafast proxy. Proxies are published atomically, and a
+  25-minute 4K HEVC MKV opened in about 2 seconds cold in testing.
+- Embedded font attachments are extracted in a single attachment-only FFmpeg pass
+  (`-map 0:t -c copy`) instead of decoding the whole video once per font, and font
+  extraction runs alongside playback preparation rather than blocking it.
+- Seeking keeps at most one decoder seek in flight, hides the libass canvas and
+  position/drawing handles while the frame catches up, and applies the latest drag
+  target as soon as the decoder settles.
 
 ## [1.3.0] - 2026-12-17
 

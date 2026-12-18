@@ -206,6 +206,8 @@ export function JassubPreview({
     let renderFailed = false;
     let ready = false;
     let lastRenderKey = '';
+    let lastCompletedKey = '';
+    let unsubscribeSeeking: () => void = () => undefined;
     const initialContent = serializeAss(latestDocRef.current);
     lastTrackRef.current = initialContent;
     setFailed(false);
@@ -229,7 +231,10 @@ export function JassubPreview({
       if (!(width > 0 && height > 0)) return;
       if (video.readyState < 2) return;
       const renderKey = `${width}x${height}@${video.currentTime.toFixed(3)}`;
-      if (!force && renderKey === lastRenderKey) return;
+      if (!force && renderKey === lastRenderKey) {
+        maybeReveal();
+        return;
+      }
       lastRenderKey = renderKey;
       await instance.manualRender({
         expectedDisplayTime: performance.now(),
@@ -237,6 +242,8 @@ export function JassubPreview({
         height,
         mediaTime: video.currentTime,
       });
+      lastCompletedKey = renderKey;
+      maybeReveal();
     };
     const requestRender = () => {
       void renderNow().catch(fail);
@@ -270,6 +277,19 @@ export function JassubPreview({
         videoFrameCallback = 0;
       }
     };
+    const onSeeking = () => {
+      // Hide the old libass frame while the decoder lands on the new time;
+      // renderNow reveals it again only after the matching frame is drawn.
+      lastRenderKey = '';
+      lastCompletedKey = '';
+      if (instance?._canvas) instance._canvas.style.opacity = '0';
+    };
+    const maybeReveal = () => {
+      if (!instance || cancelled || !ready) return;
+      if (video.seeking || usePlaybackStore.getState().seeking) return;
+      if (!lastCompletedKey || lastCompletedKey !== lastRenderKey) return;
+      instance._canvas.style.opacity = '1';
+    };
 
     try {
       instance = new JASSUB({
@@ -286,6 +306,8 @@ export function JassubPreview({
         queryFonts: false,
       });
       instanceRef.current = instance;
+      instance._canvas.style.opacity = '1';
+      video.addEventListener('seeking', onSeeking);
       video.addEventListener('seeked', requestRender);
       video.addEventListener('loadeddata', requestRender);
       video.addEventListener('timeupdate', requestRender);
@@ -295,6 +317,9 @@ export function JassubPreview({
       video.addEventListener('pause', stopLoop);
       video.addEventListener('ended', stopLoop);
       if (!video.paused) startLoop();
+      unsubscribeSeeking = usePlaybackStore.subscribe((state) => {
+        if (!state.seeking) maybeReveal();
+      });
       void instance.ready
         .then(async () => {
           if (cancelled) return;
@@ -312,6 +337,7 @@ export function JassubPreview({
       cancelled = true;
       stopLoop();
       video.removeEventListener('seeked', requestRender);
+      video.removeEventListener('seeking', onSeeking);
       video.removeEventListener('loadeddata', requestRender);
       video.removeEventListener('timeupdate', requestRender);
       video.removeEventListener('pause', requestRender);
@@ -321,6 +347,7 @@ export function JassubPreview({
       video.removeEventListener('ended', stopLoop);
       if (instanceRef.current === instance) instanceRef.current = null;
       lastTrackRef.current = null;
+      unsubscribeSeeking();
       void instance?.destroy().catch(() => undefined);
     };
   }, [availableFonts, fallbackFamily, fontBytes, onStatus, synthetic, videoReady, videoRef]);

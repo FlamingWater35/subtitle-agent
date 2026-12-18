@@ -260,8 +260,8 @@ async function relinkDraftMedia(
   try {
     const file = await platform.files.fromPath(cleared.sourceUri);
     if (!file) return { media: cleared, file: null, playbackUrl: '' };
+    void registerVideoFonts(platform, file);
     const sourcePlayback = await platform.media.createPlaybackSource(file);
-    await registerVideoFonts(platform, file);
     return {
       media: { ...cleared, playbackUrl: sourcePlayback.url },
       file,
@@ -493,11 +493,17 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       set({ busy: true, busyLabel: 'Preparing playback…', openingVideo: true });
       try {
         const metadata = await platform.media.probe(file);
-        await registerVideoFonts(platform, file);
+        // Font extraction reads the whole container; run it alongside the
+        // playback-source preparation instead of adding another wait.
+        void registerVideoFonts(platform, file);
         if (metadata.needsProxyRemux) {
           set({ busyLabel: 'Building a seekable playback proxy…' });
         }
-        const source = await platform.media.createPlaybackSource(file);
+        const source = await platform.media.createPlaybackSource(file, {
+          width: metadata.width,
+          height: metadata.height,
+          fps: metadata.fps,
+        });
         await releasePlayback?.().catch(() => undefined);
         releasePlayback = source.release;
         const title = file.name.replace(/\.[^.]+$/, '').replace(/[._-]+/g, ' ');

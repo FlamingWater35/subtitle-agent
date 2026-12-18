@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Move } from 'lucide-react';
 import { readAssPosition, writeAssPosition } from '@subtitle-agent/core-domain';
 import { useProjectStore } from '../../stores/projectStore.js';
+import { usePlaybackStore } from '../../stores/playbackStore.js';
 
 interface Size {
   width: number;
@@ -24,6 +25,7 @@ export function PositionEditor({ stageWidth, stageHeight }: { stageWidth: number
   const document = useProjectStore((state) => state.document);
   const media = useProjectStore((state) => state.media);
   const activeId = useProjectStore((state) => state.activeId);
+  const seeking = usePlaybackStore((state) => state.seeking);
   const updateEvent = useProjectStore((state) => state.updateEvent);
   const event = useMemo(
     () => document.events.find((candidate) => candidate.id === activeId) ?? null,
@@ -38,7 +40,7 @@ export function PositionEditor({ stageWidth, stageHeight }: { stageWidth: number
     dragRef.current = null;
   }, [activeId, document.format]);
 
-  if (document.format !== 'ass' || !event || event.isComment) return null;
+  if (seeking || document.format !== 'ass' || !event || event.isComment) return null;
   const position = drag ?? stored;
   if (!position) return null;
 

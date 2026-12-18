@@ -397,6 +397,28 @@ test.describe('launcher and demo workspace', () => {
     await expect(editor).toHaveValue(/\\pos\(/);
   });
 
+  test('hides position handles while scrubbing and restores them on release', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /open the demo project/i }).click();
+    await page.waitForSelector('.workspace');
+
+    await page.locator('.grid__row', { hasText: 'PLATFORM 3' }).click();
+    await expect(page.locator('.pos-editor__handle')).toBeVisible();
+
+    const scrub = page.getByRole('slider', { name: 'Playhead' });
+    const box = await scrub.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 10 });
+    await expect(page.locator('.pos-editor__handle')).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.locator('.pos-editor__handle')).toBeVisible();
+  });
+
   test('scrubbing holds a stable draft until release', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /open the demo project/i }).click();

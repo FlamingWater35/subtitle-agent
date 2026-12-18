@@ -65,10 +65,24 @@ of truth.
 
 **JASSUB + loopback media server on desktop.** WebView2 and WebKitGTK cannot reliably
 demux MKV or range-seek `asset://` URLs. Rust binds `127.0.0.1:0`, serves byte ranges
-with a per-session token, remuxes incompatible containers with `-c:v copy`, and only
-transcodes as a last resort. JASSUB renders through libass/WASM/WebGL2, so Windows and
-Linux see the same typesetting. The player component uses a `SubtitleRenderer` port-like
-interface and falls back to a DOM overlay if JASSUB cannot initialize.
+with a per-session token, and prepares a seekable MP4 only when needed. Before that
+step, the frontend probes the actual WebView decoder (`canPlayType` plus
+`navigator.mediaCapabilities.decodingInfo` for HEVC 8/10-bit) and passes a
+`PlaybackCapabilities` object to Rust. Direct play wins for safe MP4/WebM; otherwise
+Rust uses `-c:v copy` (tagging HEVC as `hvc1`) when the WebView can decode the source
+video, and only falls back to a 1920-wide `libx264 -preset ultrafast` proxy when it
+cannot. Proxies are written to a `.partial` file and renamed after FFmpeg succeeds, so a
+cancelled run never becomes a cached video. JASSUB renders through libass/WASM/WebGL2,
+so Windows and Linux see the same typesetting. The player component uses a
+`SubtitleRenderer` port-like interface and falls back to a DOM overlay if JASSUB cannot
+initialize.
+
+libmpv is deliberately not the primary player: WebView2 on the target Windows machine
+hardware-decodes HEVC 10-bit MP4, so a lossless one-pass remux is enough and keeps the
+single React/JASSUB canvas. `libmpv-wasm` cannot hardware-decode multi-gigabyte 4K
+episodes, and native libmpv would have to own or overlay the WebView surface and input
+handling. The `MediaEnginePort` boundary leaves room for a native libmpv plugin on
+platforms whose WebView lacks the required decoder.
 
 The desktop video element is `crossOrigin="anonymous"` because the media server runs on
 an ephemeral `127.0.0.1` port separate from the app origin; without a CORS-clean video,
@@ -85,18 +99,25 @@ waveform playhead subscribe to the 22 Hz `currentMs` updates. `PlayerStage` uses
 subscription for external seeks, and `SubtitleGrid`/`Timeline` subscribe to the active
 cue id so they re-render at cue boundaries instead of every tick.
 
-Both scrub surfaces share one seek path in `PlayerStage`: each drag previews the time in
-the store and seeks the `<video>` at a throttled ~12 Hz while the pointer is down, then
-applies the exact position and resumes only if playback was running before the drag. The
-drag owns window-level pointer listeners (not just element capture), so leaving the bar
-vertically or horizontally neither stops the seek nor changes the cursor to a no-drop
-state. A pending seek is reapplied after metadata and retried once if the decoder lands
-far from the requested frame, so a slow WebView2 seek cannot leave the player frozen.
+Both scrub surfaces share one seek path in `PlayerStage`: each drag updates the preview
+time and hides the libass canvas plus position/drawing handles while the frame catches
+up. At most one decoder seek stays in flight; the `seeked` handler immediately applies
+the latest drag target, so fast dragging never queues a backlog of stale seeks. Releasing
+the pointer applies the exact position and resumes only if playback was running before
+the drag. The drag owns window-level pointer listeners (not just element capture), so
+leaving the bar vertically or horizontally neither stops the seek nor changes the cursor
+to a no-drop state. A pending seek is reapplied after metadata and retried once if the
+decoder lands far from the requested frame, so a slow WebView2 seek cannot leave the
+player frozen.
 
-Opening a video is a three-stage async path (probe, font extraction, playback source).
-`OpeningOverlay` covers it with an indeterminate progress card, and the stage keeps a
-loader until the first decoded frame; `onError` replaces that loader with a recovery
-message instead of leaving an unexplained black stage.
+Opening a video probes metadata, detects WebView capabilities, and prepares the playback
+source. Embedded font extraction starts alongside that work instead of blocking it; one
+FFmpeg invocation dumps every font attachment with `-map 0:t -c copy`, avoiding a full
+video decode per font. The workspace appears as soon as the playback source is ready,
+and fonts join the FontStore when extraction finishes. `OpeningOverlay` covers the wait
+with an indeterminate progress card, and the stage keeps a loader until the first
+decoded frame; `onError` replaces that loader with a recovery message instead of leaving
+an unexplained black stage.
 
 On Windows Chromium, JASSUB's desynchronized WebGL surface can promote the underlying
 video to a DirectComposition overlay that turns black after a seek. `.stage` therefore
@@ -445,9 +466,12 @@ pass**:
 - The Rust host implements tokenized range streaming, system/embedded font resolution,
   FFprobe metadata, frame/contact-sheet/waveform extraction, frame-render verification,
   OS keyring secrets, and SQLite FTS5 source search.
-- Playback hardening: MKV/HEVC/AC3 sources are remuxed (or transcoded) into a cached,
-  seekable MP4. The cache is pruned to 1.5 GB. FFmpeg/FFprobe are bundled sidecars and
-  a managed copy can be updated from a SHA-256-pinned manifest in Settings.
+- Playback hardening: the WebView's codec support is probed first; MKV and supported
+  HEVC/AC3 sources are remuxed losslessly into a cached, seekable MP4, while unsupported
+  codecs get a faster 1920-wide H.264 proxy. Embedded fonts are demuxed without decoding
+  video, and proxies are published atomically. The cache is pruned to 1.5 GB.
+  FFmpeg/FFprobe are bundled sidecars and a managed copy can be updated from a
+  SHA-256-pinned manifest in Settings.
 - ASS editing: `\pos`/`\move` handles are draggable over the video, karaoke syllables
   have a structured duration editor, and vector drawings get a PlayRes preview,
   validation, scaling, and draggable path points.

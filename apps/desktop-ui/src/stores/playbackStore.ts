@@ -6,12 +6,15 @@ interface PlaybackState {
   currentMs: number;
   durationMs: number;
   playing: boolean;
+  /** True while a seek drag is active or the video is catching up to a seek. */
+  seeking: boolean;
   rate: PlaybackRate;
   muted: boolean;
   showSubtitles: boolean;
   waveform: number[];
   setDuration(durationMs: number): void;
   seek(ms: number): void;
+  setSeeking(seeking: boolean): void;
   tick(deltaMs: number): void;
   play(): void;
   pause(): void;
@@ -29,6 +32,7 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
   currentMs: 0,
   durationMs: 41_500,
   playing: false,
+  seeking: false,
   rate: 1,
   muted: true,
   showSubtitles: true,
@@ -41,6 +45,11 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
   seek(ms) {
     const duration = get().durationMs;
     set({ currentMs: Math.max(0, Math.min(duration, Math.round(ms))) });
+  },
+
+  setSeeking(seeking) {
+    if (get().seeking === seeking) return;
+    set({ seeking });
   },
 
   tick(deltaMs) {
@@ -94,6 +103,6 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
   },
 
   reset() {
-    set({ currentMs: 0, playing: false, waveform: [] });
+    set({ currentMs: 0, playing: false, seeking: false, waveform: [] });
   },
 }));

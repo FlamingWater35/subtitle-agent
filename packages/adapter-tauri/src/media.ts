@@ -13,11 +13,13 @@ import type {
   MediaEngineStatus,
   MediaEngineUpdateCheck,
   PlaybackSource,
+  PlaybackSourceOptions,
   SceneAnalysis,
   VideoExportRequest,
   VideoExportResult,
 } from '@subtitle-agent/platform-ports';
 import type { MediaMetadata } from '@subtitle-agent/core-domain';
+import { detectPlaybackCapabilities } from './media-capabilities.js';
 
 function base64(bytes: Uint8Array): string {
   let binary = '';
@@ -32,13 +34,14 @@ export class TauriMediaEngine implements MediaEnginePort {
     return invoke<MediaMetadata>('media_probe', { ref: file.ref });
   }
 
-  async createPlaybackSource(file: FileRef): Promise<PlaybackSource> {
+  async createPlaybackSource(file: FileRef, options?: PlaybackSourceOptions): Promise<PlaybackSource> {
+    const capabilities = await detectPlaybackCapabilities(options);
     const asset = await invoke<{
       url: string;
       mimeType: string;
       remuxed: boolean;
       cached: boolean;
-    }>('media_prepare_playback', { ref: file.ref });
+    }>('media_prepare_playback', { ref: file.ref, capabilities });
     return {
       url: asset.url,
       tokenized: true,

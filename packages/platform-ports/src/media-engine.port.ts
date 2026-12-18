@@ -9,6 +9,12 @@ export interface PlaybackSource {
   release(): Promise<void>;
 }
 
+export interface PlaybackSourceOptions {
+  width?: number;
+  height?: number;
+  fps?: number;
+}
+
 export interface FrameExtractionRequest {
   file: FileRef;
   timestampsMs: number[];
@@ -170,7 +176,7 @@ export interface VideoExportResult {
  */
 export interface MediaEnginePort {
   probe(file: FileRef): Promise<MediaMetadata>;
-  createPlaybackSource(file: FileRef): Promise<PlaybackSource>;
+  createPlaybackSource(file: FileRef, options?: PlaybackSourceOptions): Promise<PlaybackSource>;
   extractFrames(request: FrameExtractionRequest): Promise<FrameImage[]>;
   createContactSheet(request: ContactSheetRequest): Promise<ContactSheetResult>;
   analyzeScenes(file: FileRef, onProgress?: (fraction: number) => void): Promise<SceneAnalysis>;

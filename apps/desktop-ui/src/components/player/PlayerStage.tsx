@@ -63,7 +63,6 @@ export function PlayerStage() {
   const seekTimerRef = useRef<number | null>(null);
   const seekRetryRef = useRef(0);
   const previewingRef = useRef(false);
-  const previewSeekAtRef = useRef(0);
   const [stageSize, setStageSize] = useState({ width: 0, height: 380 });
   const [jassubStatus, setJassubStatus] = useState<JassubStatus>('loading');
   const [videoReady, setVideoReady] = useState(false);
@@ -78,6 +77,7 @@ export function PlayerStage() {
       window.clearTimeout(seekTimerRef.current);
       seekTimerRef.current = null;
     }
+    usePlaybackStore.getState().setSeeking(false);
   };
 
   const applyVideoSeek = (video: HTMLVideoElement, ms: number) => {
@@ -123,16 +123,14 @@ export function PlayerStage() {
     previewingRef.current = true;
     seekTargetRef.current = next;
     seek(next);
+    usePlaybackStore.getState().setSeeking(true);
     const video = videoRef.current;
     if (!video || synthetic) return;
-    // Paint frames during the drag instead of waiting for pointerup. Keeping
-    // this around 12 Hz avoids queueing a seek for every pointer sample; the
-    // final exact position is still applied by seekTo on release.
-    const now = performance.now();
-    if (now - previewSeekAtRef.current < 70) return;
-    previewSeekAtRef.current = now;
     if (!video.paused) video.pause();
-    applyVideoSeek(video, next);
+    // Keep at most one decoder seek in flight. A fast drag updates the target
+    // continuously; the seeked handler applies the latest target right away
+    // instead of queueing every pointer sample.
+    if (!video.seeking) applyVideoSeek(video, next);
   };
 
   const seekTo = (ms: number, resume: boolean) => {
@@ -144,8 +142,10 @@ export function PlayerStage() {
     const video = videoRef.current;
     if (!video || synthetic) {
       seekTargetRef.current = null;
+      usePlaybackStore.getState().setSeeking(false);
       return;
     }
+    usePlaybackStore.getState().setSeeking(true);
     applyVideoSeek(video, next);
     if (resume) {
       resumeVideo(video);
@@ -264,7 +264,14 @@ export function PlayerStage() {
             crossOrigin="anonymous"
             playsInline
             preload="metadata"
-            onSeeked={() => {
+            onSeeked={(event) => {
+              const video = event.currentTarget;
+              if (previewingRef.current) {
+                const target = seekTargetRef.current;
+                if (target !== null && Math.abs(video.currentTime * 1000 - target) > 35) {
+                  applyVideoSeek(video, target);
+                }
+              }
               settleSeek();
             }}
             onLoadedData={() => {

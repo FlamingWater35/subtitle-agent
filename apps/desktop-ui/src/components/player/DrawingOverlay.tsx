@@ -8,6 +8,7 @@ import {
   type DrawingPoint,
 } from '@subtitle-agent/core-domain';
 import { useProjectStore } from '../../stores/projectStore.js';
+import { usePlaybackStore } from '../../stores/playbackStore.js';
 
 interface DragPoint {
   index: number;
@@ -19,6 +20,7 @@ interface DragPoint {
 export function DrawingOverlay() {
   const document = useProjectStore((state) => state.document);
   const activeId = useProjectStore((state) => state.activeId);
+  const seeking = usePlaybackStore((state) => state.seeking);
   const updateEvent = useProjectStore((state) => state.updateEvent);
   const event = useMemo(
     () => document.events.find((candidate) => candidate.id === activeId) ?? null,
@@ -30,7 +32,7 @@ export function DrawingOverlay() {
   const dragRef = useRef<DragPoint | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  if (document.format !== 'ass' || !event || !drawing) return null;
+  if (seeking || document.format !== 'ass' || !event || !drawing) return null;
   const position = readAssPosition(event.rawText);
   const playResX = document.scriptInfo.playResX || 1920;
   const playResY = document.scriptInfo.playResY || 1080;

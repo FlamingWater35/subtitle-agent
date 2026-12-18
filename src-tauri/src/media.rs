@@ -115,6 +115,39 @@ pub struct PlaybackAsset {
     pub cached: bool,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaybackCapabilities {
+    pub mp4_h264: bool,
+    pub mp4_hevc: bool,
+    #[serde(rename = "mp4Hevc10Bit")]
+    pub mp4_hevc_10bit: bool,
+    pub mp4_av1: bool,
+    pub webm_vp8: bool,
+    pub webm_vp9: bool,
+    pub webm_av1: bool,
+    pub audio_aac: bool,
+    pub audio_mp3: bool,
+    pub audio_opus: bool,
+}
+
+impl Default for PlaybackCapabilities {
+    fn default() -> Self {
+        Self {
+            mp4_h264: true,
+            mp4_hevc: false,
+            mp4_hevc_10bit: false,
+            mp4_av1: false,
+            webm_vp8: true,
+            webm_vp9: true,
+            webm_av1: true,
+            audio_aac: true,
+            audio_mp3: true,
+            audio_opus: true,
+        }
+    }
+}
+
 fn ffmpeg() -> PathBuf {
     crate::toolchain::ffmpeg()
 }
@@ -188,14 +221,74 @@ fn codec_of(probe: &serde_json::Value, kind: &str) -> String {
         .unwrap_or_default()
 }
 
-fn webview_playable(extension: &str, video: &str, audio: &str, pixel_format: &str) -> bool {
+fn is_ten_bit(pixel_format: &str) -> bool {
+    pixel_format.contains("10")
+        || pixel_format.contains("12")
+        || pixel_format.starts_with("p010")
+        || pixel_format.starts_with("p016")
+}
+
+fn hevc_playable(pixel_format: &str, capabilities: &PlaybackCapabilities) -> bool {
+    let chroma_ok = pixel_format.is_empty()
+        || pixel_format.starts_with("yuv420p")
+        || pixel_format.starts_with("p010")
+        || pixel_format.starts_with("p016");
+    chroma_ok
+        && capabilities.mp4_hevc
+        && (!is_ten_bit(pixel_format) || capabilities.mp4_hevc_10bit)
+}
+
+fn audio_mp4_playable(audio: &str, capabilities: &PlaybackCapabilities) -> bool {
+    match audio {
+        "" => true,
+        "aac" => capabilities.audio_aac,
+        "mp3" => capabilities.audio_mp3,
+        "opus" => capabilities.audio_opus,
+        _ => false,
+    }
+}
+
+fn can_copy_video_to_mp4(
+    video: &str,
+    pixel_format: &str,
+    capabilities: &PlaybackCapabilities,
+) -> bool {
+    match video {
+        "h264" => matches!(pixel_format, "" | "yuv420p" | "yuvj420p"),
+        "hevc" => hevc_playable(pixel_format, capabilities),
+        _ => false,
+    }
+}
+
+fn webview_playable(
+    extension: &str,
+    video: &str,
+    audio: &str,
+    pixel_format: &str,
+    capabilities: &PlaybackCapabilities,
+) -> bool {
     match extension {
         "mp4" | "m4v" | "mov" => {
-            video == "h264"
-                && matches!(pixel_format, "" | "yuv420p" | "yuvj420p")
-                && matches!(audio, "" | "aac" | "mp3" | "opus")
+            let video_ok = match video {
+                "h264" => {
+                    capabilities.mp4_h264
+                        && matches!(pixel_format, "" | "yuv420p" | "yuvj420p")
+                }
+                "hevc" => hevc_playable(pixel_format, capabilities),
+                "av1" => capabilities.mp4_av1,
+                _ => false,
+            };
+            video_ok && audio_mp4_playable(audio, capabilities)
         }
-        "webm" => video == "vp8" || video == "vp9" || video == "av1",
+        "webm" => {
+            let video_ok = match video {
+                "vp8" => capabilities.webm_vp8,
+                "vp9" => capabilities.webm_vp9,
+                "av1" => capabilities.webm_av1,
+                _ => false,
+            };
+            video_ok && matches!(audio, "" | "opus" | "vorbis")
+        }
         _ => false,
     }
 }
@@ -257,7 +350,9 @@ fn register_media(state: &AppState, path: &Path, mime: &str) -> String {
 pub async fn media_prepare_playback(
     state: State<'_, AppState>,
     r#ref: String,
+    capabilities: Option<PlaybackCapabilities>,
 ) -> Result<PlaybackAsset, String> {
+    let capabilities = capabilities.unwrap_or_default();
     let path = state.path_of(&r#ref).map_err(|error| error.to_string())?;
     let extension = path
         .extension()
@@ -282,7 +377,7 @@ pub async fn media_prepare_playback(
         })
         .map(|stream| string(stream, "pix_fmt"))
         .unwrap_or_default();
-    if webview_playable(&extension, &video, &audio, &pixel_format) {
+    if webview_playable(&extension, &video, &audio, &pixel_format, &capabilities) {
         return Ok(PlaybackAsset {
             url: register_media(&state, &path, media_mime(&extension)),
             mime_type: media_mime(&extension).to_string(),
@@ -298,19 +393,28 @@ pub async fn media_prepare_playback(
         .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|value| value.as_millis())
         .unwrap_or_default();
-    let digest =
-        Sha256::digest(format!("{}:{}:{modified}", path.display(), metadata.len()).as_bytes());
+    let video_copy = can_copy_video_to_mp4(&video, &pixel_format, &capabilities);
+    let audio_copy = audio_mp4_playable(&audio, &capabilities);
+    let plan = format!(
+        "v2:{}:{}:{}:{}:{}",
+        video, audio, pixel_format, video_copy, audio_copy
+    );
+    let digest = Sha256::digest(
+        format!("{}:{}:{modified}:{plan}", path.display(), metadata.len()).as_bytes(),
+    );
     let key = format!("{:x}", digest);
     let proxy_dir = cache_dir.join("proxy");
     std::fs::create_dir_all(&proxy_dir).map_err(|error| error.to_string())?;
     prune_proxy_cache(&proxy_dir, 1_500_000_000);
     let output = proxy_dir.join(format!("{}.mp4", &key[..24]));
+    let partial = proxy_dir.join(format!("{}.partial", &key[..24]));
     let cached = output.is_file();
     if !cached {
         let source = path.clone();
         let target = output.clone();
-        let video_copy = video == "h264" && matches!(pixel_format.as_str(), "yuv420p" | "yuvj420p");
-        let audio_copy = matches!(audio.as_str(), "aac" | "mp3");
+        let partial_path = partial.clone();
+        let _ = std::fs::remove_file(&partial);
+        let hevc_copy = video == "hevc";
         tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
             let mut command = command_for(&ffmpeg());
             command
@@ -319,9 +423,13 @@ pub async fn media_prepare_playback(
                 .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
             if video_copy {
                 command.args(["-c:v", "copy"]);
+                if hevc_copy {
+                    command.args(["-tag:v", "hvc1"]);
+                }
             } else {
                 command.args([
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-vf", "scale='min(1920,iw)':-2",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
                 ]);
             }
             if audio_copy {
@@ -330,12 +438,12 @@ pub async fn media_prepare_playback(
                 command.args(["-c:a", "aac", "-b:a", "192k"]);
             }
             let output = command
-                .args(["-movflags", "+faststart"])
-                .arg(&target)
+                .args(["-movflags", "+faststart", "-f", "mp4"])
+                .arg(&partial_path)
                 .output()
                 .map_err(|error| anyhow::anyhow!("FFmpeg is not available: {error}"))?;
             if !output.status.success() {
-                let _ = std::fs::remove_file(&target);
+                let _ = std::fs::remove_file(&partial_path);
                 let detail = String::from_utf8_lossy(&output.stderr);
                 let tail: String = detail
                     .chars()
@@ -350,6 +458,9 @@ pub async fn media_prepare_playback(
                     tail.trim()
                 );
             }
+            // Publish the proxy only after FFmpeg exits successfully so a
+            // cancelled or crashed transcode can never become a cached video.
+            std::fs::rename(&partial_path, &target)?;
             Ok(())
         })
         .await
@@ -434,7 +545,13 @@ pub async fn media_probe(state: State<'_, AppState>, r#ref: String) -> Result<Me
         .map(|value| string(value, "pix_fmt"))
         .unwrap_or_default();
     let needs_proxy_remux =
-        !webview_playable(&extension, &video_codec, &audio_codec, &pixel_format);
+        !webview_playable(
+            &extension,
+            &video_codec,
+            &audio_codec,
+            &pixel_format,
+            &PlaybackCapabilities::default(),
+        );
 
     Ok(MediaMetadata {
         source_uri: path.to_string_lossy().to_string(),
@@ -1002,25 +1119,87 @@ fn write_temp(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        command_for, crop_filter, encode_jpeg, extract_single, ffmpeg, parse_speech_segments,
-        subtitle_filter, webview_playable, FrameRequest,
+        can_copy_video_to_mp4, command_for, crop_filter, encode_jpeg, extract_single, ffmpeg,
+        parse_speech_segments, subtitle_filter, webview_playable, FrameRequest,
+        PlaybackCapabilities,
     };
+
+    fn modern_webview() -> PlaybackCapabilities {
+        PlaybackCapabilities {
+            mp4_h264: true,
+            mp4_hevc: true,
+            mp4_hevc_10bit: true,
+            mp4_av1: true,
+            webm_vp8: true,
+            webm_vp9: true,
+            webm_av1: true,
+            audio_aac: true,
+            audio_mp3: true,
+            audio_opus: true,
+        }
+    }
 
     #[test]
     fn webview_accepts_only_web_safe_codecs() {
-        assert!(webview_playable("mp4", "h264", "aac", "yuv420p"));
-        assert!(webview_playable("mov", "h264", "mp3", "yuvj420p"));
-        assert!(webview_playable("webm", "vp9", "opus", "yuv420p10le"));
-        assert!(webview_playable("webm", "av1", "", "yuv420p10le"));
+        let caps = modern_webview();
+        assert!(webview_playable("mp4", "h264", "aac", "yuv420p", &caps));
+        assert!(webview_playable("mov", "h264", "mp3", "yuvj420p", &caps));
+        assert!(webview_playable("webm", "vp9", "opus", "yuv420p10le", &caps));
+        assert!(webview_playable("webm", "av1", "", "yuv420p10le", &caps));
+        assert!(webview_playable("mp4", "hevc", "aac", "yuv420p10le", &caps));
     }
 
     #[test]
     fn webview_rejects_matroska_and_hevc() {
-        assert!(!webview_playable("mkv", "h264", "aac", "yuv420p"));
-        assert!(!webview_playable("mp4", "hevc", "aac", "yuv420p"));
-        assert!(!webview_playable("mp4", "h264", "ac3", "yuv420p"));
-        assert!(!webview_playable("mp4", "h264", "aac", "yuv420p10le"));
-        assert!(!webview_playable("avi", "mpeg4", "mp3", "yuv420p"));
+        let caps = modern_webview();
+        let old_caps = PlaybackCapabilities::default();
+        assert!(!webview_playable("mkv", "h264", "aac", "yuv420p", &caps));
+        assert!(!webview_playable("mp4", "hevc", "aac", "yuv420p", &old_caps));
+        assert!(!webview_playable("mp4", "h264", "ac3", "yuv420p", &caps));
+        assert!(!webview_playable("mp4", "h264", "aac", "yuv420p10le", &caps));
+        assert!(!webview_playable("avi", "mpeg4", "mp3", "yuv420p", &caps));
+        assert!(!webview_playable("mp4", "hevc", "aac", "yuv422p10le", &caps));
+        assert!(!webview_playable(
+            "mp4",
+            "hevc",
+            "aac",
+            "yuv420p10le",
+            &PlaybackCapabilities {
+                mp4_hevc: true,
+                mp4_hevc_10bit: false,
+                ..modern_webview()
+            }
+        ));
+    }
+
+    #[test]
+    fn remuxes_supported_hevc_but_transcodes_unsupported_10bit_or_chroma() {
+        let caps = modern_webview();
+        assert!(can_copy_video_to_mp4("hevc", "yuv420p10le", &caps));
+        assert!(can_copy_video_to_mp4("h264", "yuv420p", &caps));
+        assert!(!can_copy_video_to_mp4("hevc", "yuv420p10le", &PlaybackCapabilities::default()));
+        assert!(!can_copy_video_to_mp4(
+            "hevc",
+            "yuv420p10le",
+            &PlaybackCapabilities {
+                mp4_hevc: true,
+                mp4_hevc_10bit: false,
+                ..modern_webview()
+            }
+        ));
+        assert!(!can_copy_video_to_mp4("hevc", "yuv422p10le", &caps));
+    }
+
+    #[test]
+    fn playback_capabilities_deserialize_from_camel_case() {
+        let caps: PlaybackCapabilities = serde_json::from_str(
+            r#"{"mp4Hevc":true,"mp4Hevc10Bit":true,"webmVp9":false}"#,
+        )
+        .unwrap();
+        assert!(caps.mp4_hevc);
+        assert!(caps.mp4_hevc_10bit);
+        assert!(caps.mp4_h264);
+        assert!(!caps.webm_vp9);
     }
 
     #[test]
