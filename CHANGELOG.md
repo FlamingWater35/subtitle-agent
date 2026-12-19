@@ -6,6 +6,8 @@ when a version section is missing.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-19
+
 ### Added
 
 - Seven prompt templates, including **Translate and style everything** (dialogue +
