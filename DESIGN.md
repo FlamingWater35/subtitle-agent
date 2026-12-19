@@ -110,6 +110,18 @@ to a no-drop state. A pending seek is reapplied after metadata and retried once 
 decoder lands far from the requested frame, so a slow WebView2 seek cannot leave the
 player frozen.
 
+**Long media never floods the timeline or saturates the host.** Display waveform
+extraction picks a sample rate from the video duration (2–60 samples/s, targeting about
+4,800 peaks) and the cue map downsamples that to 200 bars, keeping the loudest peak per
+bucket. A 25-minute video previously produced ~92,000 DOM bars and could block the
+WebView for many seconds; the timeline now stays under 200 bars. Scene/speech indexing is
+deferred until playback has been idle for 12 seconds, runs on a below-normal-priority
+FFmpeg process with two threads on Windows, and skips video decoding for the audio
+silence pass (`-vn`). Results are cached per source and duration, so reopening the same
+video does not repeat the decode. Drag sessions also clean up on window blur, visibility
+change, Escape, page hide and lost pointer capture, so a missed release cannot leave the
+scrub cursor or seeking state behind.
+
 Opening a video probes metadata, detects WebView capabilities, and prepares the playback
 source. Embedded font extraction starts alongside that work instead of blocking it; one
 FFmpeg invocation dumps every font attachment with `-map 0:t -c copy`, avoiding a full

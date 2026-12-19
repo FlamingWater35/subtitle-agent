@@ -40,29 +40,51 @@ export function beginPointerDrag(
     handlers.onMove(lastClientX);
   };
 
-  const finish = (cancelled: boolean) => (next: PointerEvent) => {
-    if (!active || next.pointerId !== pointerId) return;
-    lastClientX = next.clientX;
+  const finish = (cancelled: boolean, clientX: number) => {
+    if (!active) return;
+    lastClientX = clientX;
     cleanup();
     handlers.onEnd(lastClientX, cancelled);
   };
 
-  const onPointerUp = finish(false);
-  const onPointerCancel = finish(true);
+  const onPointerUp = (next: PointerEvent) => {
+    if (next.pointerId !== pointerId) return;
+    finish(false, next.clientX);
+  };
+  const onPointerCancel = (next: PointerEvent) => {
+    if (next.pointerId !== pointerId) return;
+    finish(true, lastClientX);
+  };
+  const onLostPointerCapture = (next: PointerEvent) => {
+    if (next.pointerId !== pointerId) return;
+    finish(true, lastClientX);
+  };
+  const onMouseUp = (next: MouseEvent) => finish(false, next.clientX);
+  const onKeyDown = (next: KeyboardEvent) => {
+    if (next.key === 'Escape') finish(true, lastClientX);
+  };
   const onWindowBlur = () => {
     if (!active) return;
-    cleanup();
-    handlers.onEnd(lastClientX, true);
+    finish(true, lastClientX);
   };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') finish(true, lastClientX);
+  };
+  const onPageHide = () => finish(true, lastClientX);
 
   const cleanup = () => {
     if (!active) return;
     active = false;
     document.body.classList.remove('is-scrubbing');
     window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerCancel);
+    window.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('pointercancel', onPointerCancel, true);
+    window.removeEventListener('mouseup', onMouseUp, true);
     window.removeEventListener('blur', onWindowBlur);
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    target.removeEventListener('lostpointercapture', onLostPointerCapture);
     try {
       target.releasePointerCapture(pointerId);
     } catch {
@@ -71,9 +93,14 @@ export function beginPointerDrag(
   };
 
   window.addEventListener('pointermove', move, { passive: false });
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerCancel);
+  window.addEventListener('pointerup', onPointerUp, true);
+  window.addEventListener('pointercancel', onPointerCancel, true);
+  window.addEventListener('mouseup', onMouseUp, true);
   window.addEventListener('blur', onWindowBlur);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  target.addEventListener('lostpointercapture', onLostPointerCapture);
 
   return cleanup;
 }

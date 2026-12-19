@@ -21,6 +21,7 @@ import {
   type GlossaryEntry,
   type MediaMetadata,
   type ParseIssue,
+  type SpeechSegment,
   type SubtitleDocument,
   type SubtitleEvent,
   type SubtitleOperation,
@@ -41,8 +42,74 @@ import { createDemoProject, DEMO_DURATION_MS, DEMO_RECENT, demoWaveform } from '
 import { useUiStore } from './uiStore.js';
 import { usePlaybackStore } from './playbackStore.js';
 import { useFontStore } from './fontStore.js';
+import { waveformSampleRate } from '../lib/waveform.js';
 
 const DRAFT_KEY = 'subtitle-agent:draft:v1';
+const ANALYSIS_CACHE_PREFIX = 'subtitle-agent:analysis:v1:';
+const ANALYSIS_IDLE_MS = 12_000;
+
+interface CachedMediaAnalysis {
+  version: 1;
+  durationMs: number;
+  sceneBoundariesMs: number[];
+  speechSegments: SpeechSegment[];
+}
+
+let analysisTimer: ReturnType<typeof setTimeout> | null = null;
+
+function readCachedAnalysis(sourceUri: string, durationMs: number): CachedMediaAnalysis | null {
+  try {
+    const raw = localStorage.getItem(`${ANALYSIS_CACHE_PREFIX}${sourceUri}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedMediaAnalysis>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.durationMs !== 'number' ||
+      Math.abs(parsed.durationMs - durationMs) > 1000 ||
+      !Array.isArray(parsed.sceneBoundariesMs) ||
+      !Array.isArray(parsed.speechSegments)
+    ) {
+      return null;
+    }
+    return {
+      version: 1,
+      durationMs,
+      sceneBoundariesMs: parsed.sceneBoundariesMs.filter(
+        (value): value is number => typeof value === 'number' && Number.isFinite(value),
+      ),
+      speechSegments: parsed.speechSegments.filter(
+        (segment): segment is SpeechSegment =>
+          typeof segment === 'object' &&
+          segment !== null &&
+          typeof segment.startMs === 'number' &&
+          Number.isFinite(segment.startMs) &&
+          typeof segment.endMs === 'number' &&
+          Number.isFinite(segment.endMs),
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAnalysis(
+  sourceUri: string,
+  durationMs: number,
+  sceneBoundariesMs: number[],
+  speechSegments: SpeechSegment[],
+): void {
+  try {
+    const payload: CachedMediaAnalysis = {
+      version: 1,
+      durationMs,
+      sceneBoundariesMs,
+      speechSegments,
+    };
+    localStorage.setItem(`${ANALYSIS_CACHE_PREFIX}${sourceUri}`, JSON.stringify(payload));
+  } catch {
+    // Analysis caching is best-effort and must never block media opening.
+  }
+}
 
 export interface AgentTouch {
   before: string;
@@ -274,6 +341,50 @@ async function relinkDraftMedia(
 }
 
 export const useProjectStore = create<ProjectState>((set, get) => {
+  const clearAnalysisTimer = () => {
+    if (analysisTimer !== null) {
+      clearTimeout(analysisTimer);
+      analysisTimer = null;
+    }
+  };
+
+  const loadDisplayWaveform = (
+    platform: PlatformPorts,
+    file: FileRef,
+    durationMs: number,
+    sourceUri: string,
+  ): void => {
+    void platform.media
+      .extractWaveform(file, waveformSampleRate(durationMs))
+      .then((waveform) => {
+        if (get().media?.sourceUri !== sourceUri) return;
+        usePlaybackStore.getState().setWaveform(waveform);
+      })
+      .catch(() => undefined);
+  };
+
+  const applyMediaAnalysis = (
+    sourceUri: string,
+    analysis: { sceneBoundariesMs: number[]; speechSegments: SpeechSegment[] },
+  ): void => {
+    const state = get();
+    if (!state.media || state.media.sourceUri !== sourceUri) return;
+    const scenes = analysis.sceneBoundariesMs;
+    const speech = analysis.speechSegments;
+    writeCachedAnalysis(sourceUri, state.media.durationMs, scenes, speech);
+    if (scenes.length === 0 && speech.length === 0) return;
+    set({
+      media: {
+        ...state.media,
+        ...(scenes.length > 0 ? { sceneBoundariesMs: scenes } : {}),
+        ...(speech.length > 0
+          ? { speechSegments: speech, speechSource: 'analysis' as const }
+          : {}),
+      },
+    });
+    scheduleDraft(get);
+  };
+
   const analyzeScenesLater = (
     platform: PlatformPorts,
     file: FileRef,
@@ -281,26 +392,55 @@ export const useProjectStore = create<ProjectState>((set, get) => {
   ): void => {
     const analyze = platform.media.analyzeScenes;
     if (typeof analyze !== 'function') return;
-    void analyze
-      .call(platform.media, file)
-      .then((analysis) => {
-        const state = get();
-        if (!state.media || state.media.sourceUri !== sourceUri) return;
-        const scenes = analysis.sceneBoundariesMs;
-        const speech = analysis.speechSegments;
-        if (scenes.length === 0 && speech.length === 0) return;
-        set({
-          media: {
-            ...state.media,
-            ...(scenes.length > 0 ? { sceneBoundariesMs: scenes } : {}),
-            ...(speech.length > 0
-              ? { speechSegments: speech, speechSource: 'analysis' as const }
-              : {}),
-          },
-        });
-        scheduleDraft(get);
-      })
-      .catch(() => undefined);
+    clearAnalysisTimer();
+    const waitForIdle = () => {
+      const state = get();
+      if (!state.media || state.media.sourceUri !== sourceUri) return;
+      const playback = usePlaybackStore.getState();
+      if (playback.playing || playback.seeking) {
+        analysisTimer = setTimeout(waitForIdle, 2000);
+        return;
+      }
+      analysisTimer = setTimeout(() => {
+        analysisTimer = null;
+        const current = get();
+        if (!current.media || current.media.sourceUri !== sourceUri) return;
+        const now = usePlaybackStore.getState();
+        if (now.playing || now.seeking) {
+          waitForIdle();
+          return;
+        }
+        void analyze
+          .call(platform.media, file)
+          .then((analysis) => applyMediaAnalysis(sourceUri, analysis))
+          .catch(() => undefined);
+      }, ANALYSIS_IDLE_MS);
+    };
+    // Opening and seeking a large video must stay responsive. Indexing only
+    // starts after the user has left playback idle for a while; once started,
+    // the Rust pass runs it with limited threads and below-normal priority.
+    analysisTimer = setTimeout(waitForIdle, 1500);
+  };
+
+  const scheduleAnalysisIfMissing = (
+    platform: PlatformPorts,
+    file: FileRef,
+    media: MediaMetadata | null,
+  ): void => {
+    clearAnalysisTimer();
+    if (!media) return;
+    const hasScenes = media.sceneBoundariesMs.length > 0;
+    const hasSpeech = (media.speechSegments?.length ?? 0) > 0;
+    if (hasScenes && hasSpeech) return;
+    const cached = readCachedAnalysis(media.sourceUri, media.durationMs);
+    if (cached) {
+      applyMediaAnalysis(media.sourceUri, {
+        sceneBoundariesMs: cached.sceneBoundariesMs,
+        speechSegments: cached.speechSegments,
+      });
+      return;
+    }
+    analyzeScenesLater(platform, file, media.sourceUri);
   };
 
   const commit = (
@@ -541,11 +681,8 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         usePlaybackStore.getState().setDuration(metadata.durationMs || durationOf(document));
         usePlaybackStore.getState().seek(0);
         usePlaybackStore.getState().pause();
-        void platform.media
-          .extractWaveform(file, 60)
-          .then((waveform) => usePlaybackStore.getState().setWaveform(waveform))
-          .catch(() => undefined);
-        analyzeScenesLater(platform, file, metadata.sourceUri);
+        loadDisplayWaveform(platform, file, metadata.durationMs, metadata.sourceUri);
+        scheduleAnalysisIfMissing(platform, file, get().media);
         await platform.files
           .rememberProject({
             id: `local:${file.name}`,
@@ -774,11 +911,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       usePlaybackStore.getState().seek(0);
       usePlaybackStore.getState().pause();
       if (linked.file && platform) {
-        void platform.media
-          .extractWaveform(linked.file, 60)
-          .then((waveform) => usePlaybackStore.getState().setWaveform(waveform))
-          .catch(() => undefined);
-        if (media) analyzeScenesLater(platform, linked.file, media.sourceUri);
+        if (media) {
+          loadDisplayWaveform(platform, linked.file, media.durationMs, media.sourceUri);
+          scheduleAnalysisIfMissing(platform, linked.file, media);
+        }
       }
       toast(
         'Draft restored',
@@ -873,11 +1009,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         usePlaybackStore.getState().seek(0);
         usePlaybackStore.getState().pause();
         if (linked.file) {
-          void platform.media
-            .extractWaveform(linked.file, 60)
-            .then((waveform) => usePlaybackStore.getState().setWaveform(waveform))
-            .catch(() => undefined);
-          if (linked.media) analyzeScenesLater(platform, linked.file, linked.media.sourceUri);
+          if (linked.media) {
+            loadDisplayWaveform(platform, linked.file, linked.media.durationMs, linked.media.sourceUri);
+            scheduleAnalysisIfMissing(platform, linked.file, linked.media);
+          }
         }
         void get().refreshSources();
         toast('Project opened', parsed.projectName, 'success');

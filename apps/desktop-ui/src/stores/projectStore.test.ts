@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileRef, PlatformPorts, RecentProject } from '@subtitle-agent/platform-ports';
 import { createEmptyDocument, createEvent, type MediaMetadata } from '@subtitle-agent/core-domain';
 import { useProjectStore } from './projectStore.js';
+import { usePlaybackStore } from './playbackStore.js';
+
+const originalOpenVideoFromRef = useProjectStore.getState().openVideoFromRef;
 
 const video: FileRef = {
   ref: 'video-1',
@@ -55,7 +58,10 @@ function platformWith(extract = vi.fn()): PlatformPorts {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  usePlaybackStore.getState().reset();
   useProjectStore.setState({
+    openVideoFromRef: originalOpenVideoFromRef,
     platform: null,
     mediaFile: null,
     fileName: '',
@@ -237,6 +243,64 @@ describe('draft media re-linking', () => {
     expect(useProjectStore.getState().mediaFile).toBeNull();
     expect(useProjectStore.getState().playbackUrl).toBe('');
     localStorage.removeItem('subtitle-agent:draft:v1');
+  });
+});
+
+describe('background media indexing', () => {
+  it('uses a small display waveform and waits for idle playback before scene analysis', async () => {
+    vi.useFakeTimers();
+    const metadata: MediaMetadata = {
+      sourceUri: video.path!,
+      playbackUrl: '',
+      fileName: video.name,
+      container: 'matroska',
+      videoCodec: 'hevc',
+      audioCodec: 'aac',
+      width: 3840,
+      height: 1640,
+      fps: 25,
+      durationMs: 1_532_000,
+      needsProxyRemux: true,
+      embeddedFontNames: [],
+      sceneBoundariesMs: [],
+    };
+    const createPlaybackSource = vi.fn().mockResolvedValue({
+      url: 'http://127.0.0.1:2/stream/new/token',
+      tokenized: true,
+      mimeType: 'video/mp4',
+      release: async () => undefined,
+    });
+    const extractWaveform = vi.fn().mockResolvedValue(Array.from({ length: 4596 }, () => 0.2));
+    const analyzeScenes = vi
+      .fn()
+      .mockResolvedValue({ sceneBoundariesMs: [1000, 2000], speechSegments: [] });
+    useProjectStore.setState({
+      platform: {
+        files: {
+          rememberProject: vi.fn().mockResolvedValue(undefined),
+          findSiblingSubtitle: vi.fn().mockResolvedValue(null),
+        },
+        media: {
+          probe: vi.fn().mockResolvedValue(metadata),
+          createPlaybackSource,
+          extractWaveform,
+          analyzeScenes,
+        },
+      } as unknown as PlatformPorts,
+    });
+
+    await useProjectStore.getState().openVideoFromRef(video);
+    expect(extractWaveform).toHaveBeenCalledWith(video, 3);
+    expect(usePlaybackStore.getState().waveform).toHaveLength(4596);
+
+    usePlaybackStore.setState({ playing: true });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(analyzeScenes).not.toHaveBeenCalled();
+
+    usePlaybackStore.setState({ playing: false });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(analyzeScenes).toHaveBeenCalledTimes(1);
+    expect(useProjectStore.getState().media?.sceneBoundariesMs).toEqual([1000, 2000]);
   });
 });
 

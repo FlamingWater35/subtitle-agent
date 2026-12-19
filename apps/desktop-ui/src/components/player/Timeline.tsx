@@ -4,6 +4,7 @@ import { usePlaybackStore } from '../../stores/playbackStore.js';
 import { formatDuration } from '../../lib/format.js';
 import { demoWaveform } from '../../lib/demo.js';
 import { beginPointerDrag } from '../../lib/pointer-drag.js';
+import { downsampleWaveform } from '../../lib/waveform.js';
 
 interface TimelineProps {
   onPreviewSeek?: (ms: number) => void;
@@ -33,7 +34,7 @@ export function Timeline({ onPreviewSeek, onSeek }: TimelineProps) {
   }, []);
 
   const waveform = useMemo(
-    () => (storedWaveform.length > 0 ? storedWaveform : demoWaveform(190)),
+    () => downsampleWaveform(storedWaveform.length > 0 ? storedWaveform : demoWaveform(190)),
     [storedWaveform],
   );
   const span = Math.max(1, durationMs);

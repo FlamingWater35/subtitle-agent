@@ -65,6 +65,14 @@ when a version section is missing.
 - Seeking keeps at most one decoder seek in flight, hides the libass canvas and
   position/drawing handles while the frame catches up, and applies the latest drag
   target as soon as the decoder settles.
+- Long-video seeking no longer freezes the UI: the timeline waveform is sampled according
+  to video duration and downsampled to 200 bars (instead of rendering one DOM bar per
+  peak, roughly 92,000 for a 25-minute video). Scene/speech indexing waits for 12 seconds
+  of playback idle, runs with two below-normal-priority FFmpeg threads, skips video
+  decoding for audio-only passes, and caches results per source. Scrub drags clean up on
+  blur, Escape, visibility change, page hide and lost pointer capture. In live 4K testing,
+  a seek that previously blocked the main thread for ~700 ms completed in ~120 ms with no
+  frames over 70 ms while indexing was active.
 
 ## [1.3.0] - 2026-12-17
 

@@ -166,6 +166,19 @@ pub(crate) fn command_for(program: &Path) -> Command {
     command
 }
 
+/// FFmpeg command for optional background indexing. On Windows this runs below
+/// normal priority so scene detection cannot starve playback or UI decoding.
+fn background_ffmpeg() -> Command {
+    let mut command = command_for(&ffmpeg());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        command.creation_flags(0x0800_4000);
+    }
+    command
+}
+
 pub(crate) fn probe_json(path: &Path) -> anyhow::Result<serde_json::Value> {
     let output = command_for(&ffprobe())
         .args([
@@ -888,10 +901,14 @@ pub async fn analyze_scenes(
 ) -> Result<SceneAnalysis, String> {
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let output = command_for(&ffmpeg())
+        let output = background_ffmpeg()
             .args([
                 "-hide_banner",
                 "-nostats",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
                 "-i",
                 &source.to_string_lossy(),
                 "-vf",
@@ -915,14 +932,17 @@ pub async fn analyze_scenes(
         scenes.sort_by(|a, b| a.total_cmp(b));
         scenes.dedup_by(|a, b| (*a - *b).abs() < 1.0);
 
-        let silence = command_for(&ffmpeg())
+        let silence = background_ffmpeg()
             .args([
                 "-hide_banner",
                 "-nostats",
+                "-threads",
+                "1",
                 "-i",
                 &source.to_string_lossy(),
                 "-af",
                 "silencedetect=n=-35dB:d=0.6",
+                "-vn",
                 "-f",
                 "null",
                 "-",
@@ -1001,13 +1021,17 @@ pub async fn extract_waveform(
     let source = state.path_of(&r#ref).map_err(|error| error.to_string())?;
     let rate = samples_per_second.unwrap_or(12).clamp(2, 120) as usize;
     tauri::async_runtime::spawn_blocking(move || {
-        let output = command_for(&ffmpeg())
+        let output = background_ffmpeg()
             .args([
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-nostats",
+                "-threads",
+                "2",
                 "-i",
                 &source.to_string_lossy(),
+                "-vn",
                 "-ac",
                 "1",
                 "-ar",
