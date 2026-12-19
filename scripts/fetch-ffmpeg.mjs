@@ -62,7 +62,7 @@ export function sourcesForTarget(value) {
   }
   if (isLinux) {
     return [
-      `https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${isArm ? 'arm64' : 'amd64'}-static.tar.xz`,
+      `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux${isArm ? 'arm64' : '64'}-gpl-9.1.tar.xz`,
     ];
   }
   return [];
